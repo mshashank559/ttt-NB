@@ -325,9 +325,19 @@ const CommandPalette = () => {
           ))}
         </CommandGroup>
         <CommandGroup heading="Tasks">
-          {sortTasksByInterviewPriority(tasks).slice(0, 8).map(t => (
-            <CommandItem key={t.id} onSelect={() => go('/tasks')}>
-              <span className="mono text-xs text-blue-300 mr-2">{t.id}</span>{t.title}
+          {(tasks || []).slice(0, 150).map(t => (
+            <CommandItem
+              key={t.id}
+              value={`${t.id} ${t.title || ''} ${t.candidateName || ''} ${t.companyName || ''} ${t.status || ''} ${t.techPerson || ''}`}
+              onSelect={() => go('/tasks')}
+            >
+              <span className="mono text-xs text-blue-500 dark:text-blue-300 mr-2 font-bold">{t.id}</span>
+              <span className="font-medium">{t.candidateName || t.title}</span>
+              {t.status && (
+                <span className={`ml-2 text-[10px] px-1.5 py-0.5 rounded font-bold ${t.status === 'Done' ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300' : 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300'}`}>
+                  {t.status}
+                </span>
+              )}
             </CommandItem>
           ))}
         </CommandGroup>

@@ -2713,15 +2713,7 @@ const TaskDrawer = ({ task, onClose }) => {
                       setSelectedStatus(v);
                       const targetTaskId = task?.id || task?._id;
                       if (!targetTaskId) return;
-                      if (v === 'Done') {
-                        if (!completionRemark.trim()) {
-                          toast.info('Status set to Done. Please enter TSE completion remarks below to finish.');
-                        } else {
-                          changeTaskStatus(targetTaskId, 'Done', completionRemark.trim());
-                        }
-                      } else {
-                        changeTaskStatus(targetTaskId, v, completionRemark.trim());
-                      }
+                      changeTaskStatus(targetTaskId, v, completionRemark.trim());
                     }}
                   >
                     <SelectTrigger data-testid="task-change-status" className="mt-1 bg-white border-slate-300 text-slate-900 h-9">
@@ -2811,22 +2803,18 @@ const TaskDrawer = ({ task, onClose }) => {
                     <button
                       type="button"
                       onClick={() => {
-                        const targetStatus = selectedStatus === 'Pending' ? 'Done' : selectedStatus;
-                        if (!completionRemark.trim()) {
-                          toast.error('Please enter completion remarks before saving.');
-                          return;
-                        }
+                        const targetStatus = selectedStatus;
                         const targetTaskId = task?.id || task?._id;
                         if (!targetTaskId) {
                           toast.error('Task ID missing.');
                           return;
                         }
                         changeTaskStatus(targetTaskId, targetStatus, completionRemark.trim());
-                        toast.success(`Task status updated to ${targetStatus} with remarks!`);
+                        toast.success(`Task status updated to ${targetStatus}!`);
                       }}
                       className="px-3.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold shrink-0 cursor-pointer transition-colors shadow-2xs"
                     >
-                      {selectedStatus === 'Done' ? 'Mark Done' : 'Save Remarks'}
+                      {selectedStatus === 'Done' ? 'Save Remarks' : selectedStatus === 'Pending' ? 'Mark Pending' : 'Save Status'}
                     </button>
                   </div>
                 </div>
@@ -3359,10 +3347,15 @@ export default function Tasks() {
       const matchQ = !query ||
         (t.candidateName && t.candidateName.toLowerCase().includes(query)) ||
         (t.companyName && t.companyName.toLowerCase().includes(query)) ||
+        (t.title && t.title.toLowerCase().includes(query)) ||
         (t.position && t.position.toLowerCase().includes(query)) ||
         (t.techPerson && t.techPerson.toLowerCase().includes(query)) ||
         (t.codeName && t.codeName.toLowerCase().includes(query)) ||
         (t.remark && t.remark.toLowerCase().includes(query)) ||
+        (t.completionRemark && t.completionRemark.toLowerCase().includes(query)) ||
+        (t.status && t.status.toLowerCase().includes(query)) ||
+        (t.assignedSrName && t.assignedSrName.toLowerCase().includes(query)) ||
+        (t.recruiterName && t.recruiterName.toLowerCase().includes(query)) ||
         (t.taskType && t.taskType.toLowerCase().includes(query)) ||
         (t.id && t.id.toLowerCase().includes(query));
       const taskDate = (t.date || t.dueDate || (t.interviewDateTime ? t.interviewDateTime.slice(0, 10) : '') || '').slice(0, 10);
