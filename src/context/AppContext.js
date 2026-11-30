@@ -195,17 +195,25 @@ export const AppProvider = ({ children }) => {
   const [dbConnected, setDbConnected] = useState(false);
   const deletedTaskIdsRef = useRef(new Set());
   const deletedUserIdsRef = useRef(new Set(['u-1795645061682', 'TTT-NB-026']));
+  const isFetchingRef = useRef(false);
+  const pollCountRef = useRef(0);
 
   // Live Sync with MongoDB Atlas Backend (Mumbai Region)
   React.useEffect(() => {
-    const fetchLiveData = async () => {
+    const fetchLiveData = async (force = false) => {
+      if (isFetchingRef.current) return;
+      if (!force && typeof document !== 'undefined' && document.hidden) return;
+      isFetchingRef.current = true;
       try {
+        pollCountRef.current = (pollCountRef.current || 0) + 1;
+        const shouldFetchSecondary = force || (pollCountRef.current % 3 === 1);
+
         const [tasksRes, feedbacksRes, usersRes, healthRes, slaRes] = await Promise.all([
           fetch('/api/tasks').catch(() => null),
           fetch('/api/feedbacks').catch(() => null),
-          fetch('/api/users').catch(() => null),
-          fetch('/api/health').catch(() => null),
-          fetch('/api/sla-tickets').catch(() => null),
+          shouldFetchSecondary ? fetch('/api/users').catch(() => null) : Promise.resolve(null),
+          (!dbConnected || shouldFetchSecondary) ? fetch('/api/health').catch(() => null) : Promise.resolve(null),
+          shouldFetchSecondary ? fetch('/api/sla-tickets').catch(() => null) : Promise.resolve(null),
         ]);
 
         if (healthRes && healthRes.ok) {
@@ -348,26 +356,35 @@ export const AppProvider = ({ children }) => {
         }
       } catch (err) {
         console.warn('Backend server offline, falling back to local storage/state:', err);
+      } finally {
+        isFetchingRef.current = false;
       }
     };
 
-    fetchLiveData();
-    const pollInterval = setInterval(fetchLiveData, 3500);
+    fetchLiveData(true);
+    const pollInterval = setInterval(() => fetchLiveData(false), 12000);
 
     const handleFocus = () => {
-      fetchLiveData();
+      fetchLiveData(true);
+    };
+    const handleVisibility = () => {
+      if (typeof document !== 'undefined' && !document.hidden) {
+        fetchLiveData(true);
+      }
     };
     if (typeof window !== 'undefined') {
       window.addEventListener('focus', handleFocus);
+      document.addEventListener('visibilitychange', handleVisibility);
     }
 
     return () => {
       clearInterval(pollInterval);
       if (typeof window !== 'undefined') {
         window.removeEventListener('focus', handleFocus);
+        document.removeEventListener('visibilitychange', handleVisibility);
       }
     };
-  }, []);
+  }, [dbConnected]);
 
   // Sync feedbacks to localStorage whenever changed
   const updateFeedbacksWithStorage = useCallback((updater) => {

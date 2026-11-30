@@ -8,10 +8,12 @@ import dns from 'dns';
 import fs from 'fs';
 import multer from 'multer';
 
-// Fix Node.js Windows SRV DNS resolution for MongoDB Atlas
-try {
-  dns.setServers(['8.8.8.8', '1.1.1.1']);
-} catch (e) {}
+// Fix Node.js Windows SRV DNS resolution only on Windows local environments
+if (process.platform === 'win32') {
+  try {
+    dns.setServers(['8.8.8.8', '1.1.1.1']);
+  } catch (e) {}
+}
 
 dotenv.config();
 
@@ -26,6 +28,26 @@ const MONGODB_URI = process.env.MONGODB_URI;
 app.use(cors());
 app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ extended: true, limit: '50mb' }));
+
+// Global MockData cache to prevent re-importing on every HTTP request
+let _mockDataCache = null;
+async function getMockData() {
+  if (!_mockDataCache) {
+    _mockDataCache = await import('./src/data/mockData.js');
+  }
+  return _mockDataCache;
+}
+
+// In-Memory fast cache for high-frequency dashboard queries
+let _tasksCache = { data: null, timestamp: 0 };
+let _feedbacksCache = { data: null, timestamp: 0 };
+
+function invalidateTasksCache() {
+  _tasksCache = { data: null, timestamp: 0 };
+}
+function invalidateFeedbacksCache() {
+  _feedbacksCache = { data: null, timestamp: 0 };
+}
 
 // -------------------------------------------------------------
 // File Uploads Configuration (Attachments)
@@ -494,6 +516,12 @@ app.post('/api/sync-marketing-srs', async (req, res) => {
 app.get('/api/tasks', async (req, res) => {
   try {
     const { role, userId, teamId } = req.query;
+    const isGeneralQuery = !role && !userId && !teamId;
+    const now = Date.now();
+    if (isGeneralQuery && _tasksCache.data && (now - _tasksCache.timestamp < 8000)) {
+      return res.json(_tasksCache.data);
+    }
+
     let filter = {};
 
     if (role === 'tse' && userId) {
@@ -554,10 +582,9 @@ app.get('/api/tasks', async (req, res) => {
       };
     }
 
-    let rawTasks = await Task.find(filter).sort({ createdAt: -1 });
-    let tasks = rawTasks.map(t => (t.toObject ? t.toObject() : { ...t }));
+    let tasks = await Task.find(filter).sort({ createdAt: -1 }).lean();
 
-    const { sortTasksByInterviewPriority, TSE_CODE_NAMES, TSM_CODE_NAMES } = await import('./src/data/mockData.js');
+    const { sortTasksByInterviewPriority, TSE_CODE_NAMES, TSM_CODE_NAMES } = await getMockData();
 
     // Server-side identity privacy: never expose TSE/TSM real names to Marketing roles
     if (role === 'marketing_tl' || role === 'marketing_sr') {
@@ -576,6 +603,10 @@ app.get('/api/tasks', async (req, res) => {
 
     // Sort with Global Task Panel Sorting & Upcoming Task Prioritization engine
     tasks = sortTasksByInterviewPriority(tasks);
+
+    if (isGeneralQuery) {
+      _tasksCache = { data: tasks, timestamp: Date.now() };
+    }
 
     res.json(tasks);
   } catch (err) {
@@ -663,7 +694,7 @@ app.post('/api/tasks', async (req, res) => {
     try {
       const existingFeedback = await Feedback.findOne({ id: feedbackId });
       if (!existingFeedback) {
-        const { TECH_SUPPORT_TEAM, TSE_IDS, TSM_IDS, getTseRealName } = await import('./src/data/mockData.js');
+        const { TECH_SUPPORT_TEAM, TSE_IDS, TSM_IDS, getTseRealName } = await getMockData();
 
         let assignedUser = null;
         if (task.assigneeId || task.techPerson || task.codeName) {
@@ -728,6 +759,7 @@ app.post('/api/tasks', async (req, res) => {
       console.warn('Auto feedback creation notice:', fbErr.message);
     }
 
+    invalidateTasksCache();
     res.status(201).json({ task, linkedFeedbackId: feedbackId });
   } catch (err) {
     console.error('Error creating task:', err);
@@ -829,6 +861,7 @@ app.put('/api/tasks/:id', async (req, res) => {
       );
     }
 
+    invalidateTasksCache();
     res.json(updated);
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -849,6 +882,7 @@ app.put('/api/tasks/:id/outcome', async (req, res) => {
       : { id: targetId };
     const updated = await Task.findOneAndUpdate(taskQuery, { $set: patch }, { new: true });
     if (!updated) return res.status(404).json({ error: 'Task not found' });
+    invalidateTasksCache();
     res.json(updated);
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -859,6 +893,7 @@ app.delete('/api/tasks/:id', async (req, res) => {
   try {
     const deleted = await Task.findOneAndDelete({ id: req.params.id });
     if (!deleted) return res.status(404).json({ error: 'Task not found' });
+    invalidateTasksCache();
     res.json({ success: true, id: req.params.id, message: 'Task deleted successfully. Feedback and audit records preserved.' });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -1010,6 +1045,7 @@ app.put('/api/tasks/:id/unassign', async (req, res) => {
       { new: true }
     );
     if (!updated) return res.status(404).json({ error: 'Task not found' });
+    invalidateTasksCache();
     res.json(updated);
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -1020,6 +1056,12 @@ app.put('/api/tasks/:id/unassign', async (req, res) => {
 app.get('/api/feedbacks', async (req, res) => {
   try {
     const { role, userId, teamId } = req.query;
+    const isGeneralQuery = !role && !userId && !teamId;
+    const now = Date.now();
+    if (isGeneralQuery && _feedbacksCache.data && (now - _feedbacksCache.timestamp < 8000)) {
+      return res.json(_feedbacksCache.data);
+    }
+
     let filter = {};
 
     if (role === 'tse' && userId) {
@@ -1075,7 +1117,7 @@ app.get('/api/feedbacks', async (req, res) => {
       };
     }
 
-    let feedbacks = await Feedback.find(filter).sort({ createdAt: -1 });
+    let feedbacks = await Feedback.find(filter).sort({ createdAt: -1 }).lean();
 
     const taskIds = feedbacks
       .map(fb => fb.taskId || (fb.id ? fb.id.replace('fb-task-', '') : ''))
@@ -1093,10 +1135,10 @@ app.get('/api/feedbacks', async (req, res) => {
       if (t.id) taskMap.set(t.id, t);
     });
 
-    const { TECH_SUPPORT_TEAM, TSE_IDS, getTseRealName } = await import('./src/data/mockData.js');
+    const { TECH_SUPPORT_TEAM, TSE_IDS, getTseRealName } = await getMockData();
 
     feedbacks = feedbacks.map(fb => {
-      const obj = fb.toObject ? fb.toObject() : { ...fb };
+      const obj = { ...fb };
       const rawTaskId = obj.taskId || (obj.id ? obj.id.replace('fb-task-', '') : '');
       const linkedTask = rawTaskId ? taskMap.get(rawTaskId) : null;
 
@@ -1157,6 +1199,10 @@ app.get('/api/feedbacks', async (req, res) => {
       return obj;
     });
 
+    if (isGeneralQuery) {
+      _feedbacksCache = { data: feedbacks, timestamp: Date.now() };
+    }
+
     res.json(feedbacks);
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -1165,7 +1211,7 @@ app.get('/api/feedbacks', async (req, res) => {
 
 // Helper: Dynamically resolve TSE Code/Real Name and responsible TSM
 async function resolveTseAndTsm(tseIdentifier, employeeName) {
-  const { TECH_SUPPORT_TEAM, TSE_IDS, TSM_IDS } = await import('./src/data/mockData.js');
+  const { TECH_SUPPORT_TEAM, TSE_IDS, TSM_IDS } = await getMockData();
 
   let tseUser = null;
   if (tseIdentifier) {
@@ -1265,6 +1311,7 @@ app.post('/api/feedbacks', async (req, res) => {
       }
     }
 
+    invalidateFeedbacksCache();
     res.status(201).json(feedback);
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -1355,6 +1402,8 @@ app.put('/api/feedbacks/:id/candidate', async (req, res) => {
       }
     }
 
+    invalidateTasksCache();
+    invalidateFeedbacksCache();
     res.json(updated);
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -1388,6 +1437,8 @@ app.put('/api/feedbacks/:id/marketing', async (req, res) => {
       { new: true }
     );
     if (!updated) return res.status(404).json({ error: 'Feedback record not found' });
+    invalidateTasksCache();
+    invalidateFeedbacksCache();
     res.json(updated);
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -1398,11 +1449,11 @@ app.put('/api/feedbacks/:id/marketing', async (req, res) => {
 app.get('/api/sla-tickets', async (req, res) => {
   try {
     const now = new Date();
-    const tickets = await SlaTicket.find().sort({ createdAt: -1 });
+    const tickets = await SlaTicket.find().sort({ createdAt: -1 }).lean();
     const seen = new Set();
     const unique = [];
     for (const t of tickets) {
-      const obj = t.toObject();
+      const obj = { ...t };
       const key = obj.interviewId || obj.candidateName?.toLowerCase().trim() || obj.id;
       if (!seen.has(key)) {
         seen.add(key);
@@ -1454,6 +1505,7 @@ app.put('/api/sla-tickets/:id', async (req, res) => {
       { new: true }
     );
     if (!updated) return res.status(404).json({ error: 'SLA Ticket not found' });
+    invalidateTasksCache();
     res.json(updated);
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -1487,6 +1539,7 @@ app.put('/api/tasks/:id/outcome', async (req, res) => {
       { new: true }
     );
     if (!updated) return res.status(404).json({ error: 'Task not found' });
+    invalidateTasksCache();
     res.json(updated);
   } catch (err) {
     res.status(500).json({ error: err.message });
