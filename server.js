@@ -227,6 +227,8 @@ const TaskSchema = new mongoose.Schema({
   externalCreator: { type: String, default: '' },
   externalCreatorId: { type: String, default: '' },
   creatorName: { type: String, default: '' },
+  interviewRound: { type: String, default: null },
+  interview_round: { type: String, default: null },
   feedbackLinkGenerated: { type: Boolean, default: false },
   feedbackLinkUrl: { type: String, default: '' },
 }, { timestamps: true });
@@ -772,6 +774,20 @@ app.post('/api/tasks', async (req, res) => {
       return res.status(400).json({ error: 'Candidate name is required.' });
     }
 
+    // Interview Round validation and normalization
+    const VALID_INTERVIEW_ROUNDS = ['technical_session_1', 'technical_session_2', 'technical_session_3', 'behavioral_session'];
+    if (taskData.taskType === 'Interview') {
+      const selectedRound = taskData.interviewRound || taskData.interview_round;
+      if (!selectedRound || !VALID_INTERVIEW_ROUNDS.includes(selectedRound)) {
+        return res.status(400).json({ error: 'Interview Round is mandatory for Interview tasks. Please select a valid round.' });
+      }
+      taskData.interviewRound = selectedRound;
+      taskData.interview_round = selectedRound;
+    } else {
+      taskData.interviewRound = null;
+      taskData.interview_round = null;
+    }
+
     delete taskData._id;
 
     // Auto-classify External Tasks if created by Manpatel or external_user
@@ -976,6 +992,19 @@ app.put('/api/tasks/:id', async (req, res) => {
             }
           }
         }
+      }
+    }
+
+    // Normalize Interview Round if present or if taskType changed
+    if (req.body.taskType && req.body.taskType !== 'Interview') {
+      req.body.interviewRound = null;
+      req.body.interview_round = null;
+    } else if (req.body.interviewRound || req.body.interview_round) {
+      const selectedRound = req.body.interviewRound || req.body.interview_round;
+      const VALID_INTERVIEW_ROUNDS = ['technical_session_1', 'technical_session_2', 'technical_session_3', 'behavioral_session'];
+      if (VALID_INTERVIEW_ROUNDS.includes(selectedRound)) {
+        req.body.interviewRound = selectedRound;
+        req.body.interview_round = selectedRound;
       }
     }
 

@@ -328,7 +328,7 @@ const CommandPalette = () => {
           {(tasks || []).slice(0, 150).map(t => (
             <CommandItem
               key={t.id}
-              value={`${t.id} ${t.title || ''} ${t.candidateName || ''} ${t.companyName || ''} ${t.status || ''} ${t.techPerson || ''}`}
+              value={`${t.id} ${t.title || ''} ${t.candidateName || ''} ${t.companyName || ''} ${t.status || ''} ${t.techPerson || ''} ${t.interviewRound || t.interview_round || ''}`}
               onSelect={() => go('/tasks')}
             >
               <span className="mono text-xs text-blue-500 dark:text-blue-300 mr-2 font-bold">{t.id}</span>

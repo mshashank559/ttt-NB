@@ -902,6 +902,8 @@ export const AppProvider = ({ children }) => {
       position: task.position || 'Software Engineer',
       companyName: task.companyName || '',
       taskType,
+      interviewRound: taskType === 'Interview' ? (task.interviewRound || task.interview_round || null) : null,
+      interview_round: taskType === 'Interview' ? (task.interview_round || task.interviewRound || null) : null,
       interviewDateTime: task.interviewDateTime || '',
       interviewOutcome: task.interviewOutcome || null,
       duration: task.duration || '30 mins',

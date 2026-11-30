@@ -15,6 +15,20 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle } from '../components/ui/s
 const roleCanCreate = (r) => r === 'tsm' || r === 'management' || r === 'marketing_tl' || r === 'marketing_sr' || r === 'recruiter' || r === 'external_user';
 const roleCanEditAny = (r) => r === 'tsm' || r === 'management';
 
+export const INTERVIEW_ROUNDS = [
+  { value: 'technical_session_1', label: 'Technical Session 1' },
+  { value: 'technical_session_2', label: 'Technical Session 2' },
+  { value: 'technical_session_3', label: 'Technical Session 3' },
+  { value: 'behavioral_session', label: 'Behavioral Session' },
+];
+
+export const formatInterviewRound = (val) => {
+  if (!val) return '—';
+  const clean = String(val).trim();
+  const match = INTERVIEW_ROUNDS.find(r => r.value === clean || r.label.toLowerCase() === clean.toLowerCase());
+  return match ? match.label : clean.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase());
+};
+
 export function to24HourTime(timeStr, period = 'AM') {
   if (!timeStr) return '10:00';
   const clean = String(timeStr).trim();
@@ -530,6 +544,7 @@ const CreateTaskModal = ({ open, onOpenChange }) => {
         assigneeId: (isMarketingUser || isExternalUser) ? '' : (tseUsers[0]?.id || ''),
         duration: '30 mins',
         taskType: 'Interview',
+        interviewRound: '',
         interviewDateTime: `${todayStr}T10:00`,
         candidateName: '',
         position: '',
@@ -692,6 +707,7 @@ const CreateTaskModal = ({ open, onOpenChange }) => {
       assigneeId: (isMarketingUser || isExternalUser) ? '' : (tseUsers[0]?.id || ''),
       duration: '30 mins',
       taskType: 'Interview',
+      interviewRound: '',
       interviewDateTime: `${todayStr}T10:00`,
       candidateName: '',
       position: '',
@@ -717,6 +733,10 @@ const CreateTaskModal = ({ open, onOpenChange }) => {
     }
 
     if (form.taskType === 'Interview') {
+      if (!form.interviewRound) {
+        toast.error('Please select an Interview Round before proceeding.');
+        return;
+      }
       if (!form.date) {
         toast.error('Please select Interview Date (EST)');
         return;
@@ -757,6 +777,8 @@ const CreateTaskModal = ({ open, onOpenChange }) => {
 
     addTask({
       ...form,
+      interviewRound: form.taskType === 'Interview' ? form.interviewRound : null,
+      interview_round: form.taskType === 'Interview' ? form.interviewRound : null,
       date: taskDate,
       dueDate: taskDueDate,
       fromDate: form.fromDate || taskDate,
@@ -910,6 +932,7 @@ const CreateTaskModal = ({ open, onOpenChange }) => {
               onValueChange={v => setForm(prev => ({
                 ...prev,
                 taskType: v,
+                interviewRound: '', // Reset whenever task type changes (mandatory for interview, null for non-interview)
                 interviewDateTime: v === 'Interview' ? (prev.date && prev.startTime ? `${prev.date}T${to24HourTime(prev.startTime, prev.startPeriod || 'AM')}` : prev.interviewDateTime) : '',
               }))}
             >
@@ -923,6 +946,29 @@ const CreateTaskModal = ({ open, onOpenChange }) => {
               </SelectContent>
             </Select>
           </div>
+
+          {/* Secondary Dependent Interview Round Dropdown (Requirement: Only for Interview tasks) */}
+          {form.taskType === 'Interview' && (
+            <div className="md:col-span-2">
+              <label className="text-xs font-semibold text-slate-700 uppercase tracking-wider flex items-center gap-1.5">
+                <span>INTERVIEW ROUND</span>
+                <span className="text-rose-500">*</span>
+              </label>
+              <Select
+                value={form.interviewRound}
+                onValueChange={v => setForm(prev => ({ ...prev, interviewRound: v }))}
+              >
+                <SelectTrigger data-testid="task-form-interview-round" className="mt-1.5 bg-slate-50 border-slate-300 text-slate-900 focus:bg-white text-xs font-medium">
+                  <SelectValue placeholder="Select Interview Round" />
+                </SelectTrigger>
+                <SelectContent className="bg-white border-slate-200 text-slate-900">
+                  {INTERVIEW_ROUNDS.map(r => (
+                    <SelectItem key={r.value} value={r.value}>{r.label}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          )}
 
           {/* Conditional Date / Time Inputs */}
           {form.taskType === 'Interview' ? (
@@ -1450,6 +1496,7 @@ const EditTaskModal = ({ task, open, onOpenChange }) => {
         companyName: task.companyName || '',
         position: task.position || '',
         taskType: task.taskType || 'Interview',
+        interviewRound: task.interviewRound || task.interview_round || '',
         duration: task.duration || '30 mins',
         date: taskDate,
         fromDate: task.fromDate || task.dateFrom || taskDate,
@@ -1679,6 +1726,10 @@ const EditTaskModal = ({ task, open, onOpenChange }) => {
     }
 
     if (form.taskType === 'Interview') {
+      if (!form.interviewRound) {
+        toast.error('Please select an Interview Round before proceeding.');
+        return;
+      }
       if (!form.date) {
         toast.error('Please select Interview Date (EST)');
         return;
@@ -1718,6 +1769,8 @@ const EditTaskModal = ({ task, open, onOpenChange }) => {
       companyName: form.companyName.trim(),
       position: form.position.trim(),
       taskType: form.taskType,
+      interviewRound: form.taskType === 'Interview' ? form.interviewRound : null,
+      interview_round: form.taskType === 'Interview' ? form.interviewRound : null,
       duration: calculatedDuration,
       timing: calculatedTiming,
       startTime: form.taskType === 'Interview' ? form.startTime : '',
@@ -1863,6 +1916,7 @@ const EditTaskModal = ({ task, open, onOpenChange }) => {
               onValueChange={v => setForm(prev => ({
                 ...prev,
                 taskType: v,
+                interviewRound: v === 'Interview' ? prev.interviewRound : '',
                 interviewDateTime: v === 'Interview' ? (prev.date && prev.startTime ? `${prev.date}T${to24HourTime(prev.startTime, prev.startPeriod || 'AM')}` : prev.interviewDateTime) : '',
               }))}
             >
@@ -1876,6 +1930,29 @@ const EditTaskModal = ({ task, open, onOpenChange }) => {
               </SelectContent>
             </Select>
           </div>
+
+          {/* Dependent Interview Round Dropdown in Edit Task Modal */}
+          {form.taskType === 'Interview' && (
+            <div className="md:col-span-2">
+              <label className="text-xs font-semibold text-slate-700 uppercase tracking-wider flex items-center gap-1.5">
+                <span>INTERVIEW ROUND</span>
+                <span className="text-rose-500">*</span>
+              </label>
+              <Select
+                value={form.interviewRound}
+                onValueChange={v => setForm(prev => ({ ...prev, interviewRound: v }))}
+              >
+                <SelectTrigger data-testid="edit-task-form-interview-round" className="mt-1.5 bg-slate-50 border-slate-300 text-slate-900 focus:bg-white text-xs font-medium">
+                  <SelectValue placeholder="Select Interview Round" />
+                </SelectTrigger>
+                <SelectContent className="bg-white border-slate-200 text-slate-900">
+                  {INTERVIEW_ROUNDS.map(r => (
+                    <SelectItem key={r.value} value={r.value}>{r.label}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          )}
 
           {/* Conditional Date / Time Inputs for Edit Task Modal */}
           {form.taskType === 'Interview' ? (
@@ -2136,7 +2213,7 @@ const EditTaskModal = ({ task, open, onOpenChange }) => {
 };
 
 const TaskDrawer = ({ task, onClose }) => {
-  const { tasks, users, reassignTask, changeTaskStatus, assignMarketingSr, currentRole, currentUser, updateInterviewOutcome, unassignTask, deleteTask } = useApp();
+  const { tasks, users, reassignTask, changeTaskStatus, assignMarketingSr, currentRole, currentUser, updateInterviewOutcome, unassignTask, deleteTask, updateTask } = useApp();
   const canViewRealName = ['tsm', 'management', 'upper_management'].includes(currentRole);
   const assignee = users.find(u => u.id === task?.assigneeId);
   const creator = users.find(u => u.id === task?.createdById);
@@ -2511,6 +2588,56 @@ const TaskDrawer = ({ task, onClose }) => {
                 {roleIsMarketing(currentRole) ? (creator?.empId || creator?.tttNbId || 'TSM-ID') : (creator?.name || 'TSM')}
               </div>
             </div>
+
+            {/* Interview Round */}
+            {task.taskType === 'Interview' && (
+              <div className="col-span-2 p-3 rounded-xl bg-blue-50/70 border border-blue-200 space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <div className="text-[11px] uppercase tracking-wider text-blue-950 font-bold flex items-center gap-1.5">
+                    <Sparkles size={12} className="text-blue-600" /> Interview Round
+                  </div>
+                  {task.interviewRound || task.interview_round ? (
+                    <span className="text-[10px] px-2 py-0.5 rounded-full bg-blue-100 text-blue-800 font-bold border border-blue-300">
+                      Current: {formatInterviewRound(task.interviewRound || task.interview_round)}
+                    </span>
+                  ) : (
+                    <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 font-bold border border-amber-300 animate-pulse">
+                      Round Unassigned
+                    </span>
+                  )}
+                </div>
+                {roleCanEditAny(currentRole) || currentRole === 'management' || currentRole === 'tsm' || currentRole === 'marketing_tl' ? (
+                  <Select
+                    value={task.interviewRound || task.interview_round || ''}
+                    onValueChange={(newRound) => {
+                      const targetTaskId = task.id || task._id;
+                      if (!targetTaskId) return;
+                      updateTask(
+                        targetTaskId,
+                        { interviewRound: newRound, interview_round: newRound },
+                        `Interview round updated to ${formatInterviewRound(newRound)}`
+                      );
+                      toast.success(`Interview round updated to ${formatInterviewRound(newRound)}!`);
+                    }}
+                  >
+                    <SelectTrigger data-testid="task-drawer-change-round" className="bg-white border-blue-300 text-slate-900 h-9 text-xs font-semibold">
+                      <SelectValue placeholder="Select Interview Round..." />
+                    </SelectTrigger>
+                    <SelectContent className="bg-white border-slate-200 text-slate-900">
+                      {INTERVIEW_ROUNDS.map(r => (
+                        <SelectItem key={r.value} value={r.value}>
+                          {r.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                ) : (
+                  <div className="text-sm font-bold text-blue-900 bg-white p-2 rounded-lg border border-blue-200">
+                    {formatInterviewRound(task.interviewRound || task.interview_round)}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Remark */}
@@ -3124,6 +3251,7 @@ export default function Tasks() {
   const [filters, setFilters] = useState({
     status: 'all',
     taskType: 'all',
+    round: 'all',
     assignee: 'all',
     sr: 'all',
     team: 'all',
@@ -3341,6 +3469,7 @@ export default function Tasks() {
 
       const matchStatus = filters.status === 'all' || t.status === filters.status;
       const matchType = filters.taskType === 'all' || t.taskType === filters.taskType;
+      const matchRound = filters.round === 'all' || (t.interviewRound === filters.round || t.interview_round === filters.round);
       const matchAssignee = filters.assignee === 'all' || t.assigneeId === filters.assignee;
       const matchSr = !isMarketingTl || filters.sr === 'all' || t.assignedSrId === filters.sr;
       const query = filters.q.toLowerCase().trim();
@@ -3357,13 +3486,16 @@ export default function Tasks() {
         (t.assignedSrName && t.assignedSrName.toLowerCase().includes(query)) ||
         (t.recruiterName && t.recruiterName.toLowerCase().includes(query)) ||
         (t.taskType && t.taskType.toLowerCase().includes(query)) ||
+        (t.interviewRound && t.interviewRound.toLowerCase().includes(query)) ||
+        (t.interview_round && t.interview_round.toLowerCase().includes(query)) ||
+        (formatInterviewRound(t.interviewRound || t.interview_round).toLowerCase().includes(query)) ||
         (t.id && t.id.toLowerCase().includes(query));
       const taskDate = (t.date || t.dueDate || (t.interviewDateTime ? t.interviewDateTime.slice(0, 10) : '') || '').slice(0, 10);
       const matchDate = !filters.date || (taskDate && taskDate === filters.date);
       const matchTeam = isTaskMatchingTeam(t);
       const matchWorkflow = filters.workflow === 'all' || (filters.workflow === 'external' ? isExt : !isExt);
 
-      return matchStatus && matchType && matchAssignee && matchSr && matchQ && matchDate && matchTeam && matchWorkflow;
+      return matchStatus && matchType && matchRound && matchAssignee && matchSr && matchQ && matchDate && matchTeam && matchWorkflow;
     });
   }, [tasks, filters, currentRole, currentUser, isMarketingTl, teamMemberIds, teamMemberNames, users]);
 
@@ -3492,6 +3624,19 @@ export default function Tasks() {
               {TASK_TYPES.map(t => <SelectItem key={t} value={t}>{t}</SelectItem>)}
             </SelectContent>
           </Select>
+
+          {/* Interview Round Filter */}
+          <Select value={filters.round} onValueChange={v => setFilters({ ...filters, round: v })}>
+            <SelectTrigger data-testid="task-filter-round" className="bg-white border-slate-300 text-slate-900 text-xs font-medium">
+              <SelectValue placeholder="All Rounds" />
+            </SelectTrigger>
+            <SelectContent className="bg-white border-slate-200 text-slate-900">
+              <SelectItem value="all">All Interview Rounds</SelectItem>
+              {INTERVIEW_ROUNDS.map(r => (
+                <SelectItem key={r.value} value={r.value}>{r.label}</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
           
           {/* Requirement 2: For Marketing TL, show Senior Recruiters filter instead of Tech Persons */}
           {isMarketingTl ? (
@@ -3555,6 +3700,7 @@ export default function Tasks() {
                     {currentRole === 'external_user' ? 'Technical Support' : (isMarketingTl ? 'Pseudo Name' : (roleIsMarketing(currentRole) ? 'Tech ID' : 'Tech Person'))}
                   </th>
                   <th className="py-3 px-3 font-semibold">Task</th>
+                  <th className="py-3 px-4 font-semibold">Interview Round</th>
                   <th className="py-3 px-4 font-semibold">Candidate Name</th>
                   <th className="py-3 px-4 font-semibold">Position</th>
                   <th className="py-3 px-4 font-semibold">Company name</th>
@@ -3698,6 +3844,17 @@ export default function Tasks() {
                       {/* Task Type */}
                       <td className="py-3 px-3 whitespace-nowrap">
                         <TaskTypeBadge value={t.taskType || t.category} />
+                      </td>
+
+                      {/* Interview Round */}
+                      <td className="py-3 px-4 text-xs whitespace-nowrap">
+                        {t.taskType === 'Interview' && (t.interviewRound || t.interview_round) ? (
+                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold bg-blue-50 text-blue-700 border border-blue-200">
+                            {formatInterviewRound(t.interviewRound || t.interview_round)}
+                          </span>
+                        ) : (
+                          <span className="text-slate-400 font-mono text-xs">—</span>
+                        )}
                       </td>
 
                       {/* Candidate Name */}
