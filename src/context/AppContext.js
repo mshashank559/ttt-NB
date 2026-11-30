@@ -98,8 +98,7 @@ export const AppProvider = ({ children }) => {
           if (Array.isArray(parsed) && parsed.length > 0) {
             return parsed.filter(u =>
               u.name !== 'Hemant Desai' &&
-              u.id !== 'u-1795645061682' &&
-              u.empId !== 'TTT-NB-026'
+              u.id !== 'u-1795645061682'
             );
           }
         }
@@ -193,8 +192,17 @@ export const AppProvider = ({ children }) => {
   });
 
   const [dbConnected, setDbConnected] = useState(false);
+  const [sessionUser, setSessionUser] = useState(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        const raw = localStorage.getItem('ttt_session_user');
+        return raw ? JSON.parse(raw) : null;
+      } catch (e) {}
+    }
+    return null;
+  });
   const deletedTaskIdsRef = useRef(new Set());
-  const deletedUserIdsRef = useRef(new Set(['u-1795645061682', 'TTT-NB-026']));
+  const deletedUserIdsRef = useRef(new Set(['u-1795645061682']));
   const isFetchingRef = useRef(false);
   const pollCountRef = useRef(0);
   const syncBusRef = useRef(null);
@@ -562,17 +570,26 @@ export const AppProvider = ({ children }) => {
   });
 
   const currentUser = useMemo(() => {
-    if (!currentUserId) return null;
+    if (!currentUserId && !sessionUser) return null;
     const match = (u) =>
       u && (
-        u.id === currentUserId ||
-        String(u._id || '') === String(currentUserId) ||
-        u.empId === currentUserId ||
-        u.tttNbId === currentUserId ||
-        (u.email && u.email.toLowerCase() === String(currentUserId).toLowerCase())
+        (currentUserId && (
+          u.id === currentUserId ||
+          String(u._id || '') === String(currentUserId) ||
+          u.empId === currentUserId ||
+          u.tttNbId === currentUserId ||
+          (u.email && u.email.toLowerCase() === String(currentUserId).toLowerCase()) ||
+          (u.name && u.name.toLowerCase() === String(currentUserId).toLowerCase())
+        )) ||
+        (sessionUser && (
+          u.id === sessionUser.id ||
+          String(u._id || '') === String(sessionUser._id) ||
+          (u.email && sessionUser.email && u.email.toLowerCase() === String(sessionUser.email).toLowerCase()) ||
+          (u.empId && sessionUser.empId && u.empId === sessionUser.empId)
+        ))
       );
-    return (users || []).find(match) || (USERS || []).find(match) || getUserById(currentUserId) || null;
-  }, [currentUserId, users]);
+    return (users || []).find(match) || (USERS || []).find(match) || sessionUser || getUserById(currentUserId) || null;
+  }, [currentUserId, sessionUser, users]);
 
   const updateUserAvatar = useCallback((url) => {
     setUserAvatar(url);
@@ -672,11 +689,13 @@ export const AppProvider = ({ children }) => {
     const finalUserId = user.email || user.id || user._id || user.empId;
     setCurrentRole(finalRole);
     setCurrentUserId(finalUserId);
+    setSessionUser(user);
 
     if (typeof window !== 'undefined') {
       try {
         localStorage.setItem('ttt_session_role', finalRole);
         localStorage.setItem('ttt_session_user_id', String(finalUserId));
+        localStorage.setItem('ttt_session_user', JSON.stringify(user));
       } catch (e) {}
     }
 
@@ -694,10 +713,12 @@ export const AppProvider = ({ children }) => {
   const logout = useCallback(() => {
     setCurrentRole(null);
     setCurrentUserId(null);
+    setSessionUser(null);
     if (typeof window !== 'undefined') {
       try {
         localStorage.removeItem('ttt_session_role');
         localStorage.removeItem('ttt_session_user_id');
+        localStorage.removeItem('ttt_session_user');
       } catch (e) {}
     }
     toast.info('Signed out successfully.');

@@ -440,7 +440,12 @@ app.post('/api/auth/login', async (req, res) => {
         { empId: { $regex: new RegExp(`^${escapeRegex(cleanId)}$`, 'i') } },
         { tttNbId: { $regex: new RegExp(`^${escapeRegex(cleanId)}$`, 'i') } },
         { id: { $regex: new RegExp(`^${escapeRegex(cleanId)}$`, 'i') } },
-        { name: { $regex: new RegExp(`^${escapeRegex(cleanId)}$`, 'i') } }
+        { name: { $regex: new RegExp(`^${escapeRegex(cleanId)}$`, 'i') } },
+        { name: { $regex: new RegExp(`\\b${escapeRegex(cleanId)}\\b`, 'i') } },
+        ...(cleanIdLower.includes('sivam') || cleanIdLower.includes('shivam') ? [
+          { name: { $regex: /shivam/i } },
+          { email: { $regex: /shivam/i } }
+        ] : [])
       ]
     }).lean();
 

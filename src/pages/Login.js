@@ -115,19 +115,27 @@ export default function Login() {
 
     // 2. Client-side fallback check (for offline/cached environments)
     const cleanEmail = cleanId.toLowerCase();
+    const isNameMatch = (u) => {
+      const uName = (u.name || '').toLowerCase();
+      if (!uName) return false;
+      if (uName === cleanEmail) return true;
+      if ((cleanEmail === 'sivam' || cleanEmail === 'shivam') && uName.includes('shivam')) return true;
+      return uName.startsWith(cleanEmail);
+    };
+
     const allUsers = users && users.length > 0 ? users : USERS;
     const found = allUsers.find(u => 
       (u.email || '').toLowerCase() === cleanEmail ||
       (u.empId || '').toLowerCase() === cleanEmail ||
       (u.tttNbId || '').toLowerCase() === cleanEmail ||
       (u.id || '').toLowerCase() === cleanEmail ||
-      (u.name || '').toLowerCase() === cleanEmail
+      isNameMatch(u)
     ) || USERS.find(u => 
       (u.email || '').toLowerCase() === cleanEmail ||
       (u.empId || '').toLowerCase() === cleanEmail ||
       (u.tttNbId || '').toLowerCase() === cleanEmail ||
       (u.id || '').toLowerCase() === cleanEmail ||
-      (u.name || '').toLowerCase() === cleanEmail
+      isNameMatch(u)
     );
 
     if (found) {
