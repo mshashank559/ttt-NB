@@ -79,19 +79,19 @@ export default function Login() {
         toast.error('Invalid Password. Please check your credentials.');
         return;
       }
-      loginAs(found.role, found.id || found._id || found.empId || found.email);
+      loginAs(found.role, found.email || found.id || found._id || found.empId);
       navigate('/dashboard');
       return;
     }
 
-    // Also match if user entered name (e.g. "shashank" or "mukesh")
-    const foundByName = allUsers.find(u => (u.name || '').toLowerCase() === cleanEmail || (u.name || '').toLowerCase().includes(cleanEmail));
+    // Also match if user entered exact name (e.g. "shashank mishra" or "himanshu barot")
+    const foundByName = allUsers.find(u => (u.name || '').toLowerCase() === cleanEmail) || USERS.find(u => (u.name || '').toLowerCase() === cleanEmail);
     if (foundByName) {
       if (password && foundByName.password && foundByName.password !== password) {
         toast.error('Invalid Password. Please check your credentials.');
         return;
       }
-      loginAs(foundByName.role, foundByName.id || foundByName._id || foundByName.empId || foundByName.email);
+      loginAs(foundByName.role, foundByName.email || foundByName.id || foundByName._id || foundByName.empId);
       navigate('/dashboard');
       return;
     }

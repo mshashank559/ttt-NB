@@ -50,6 +50,50 @@ function invalidateFeedbacksCache() {
 }
 
 // -------------------------------------------------------------
+// Real-Time SSE Stream & Instant Broadcast Engine
+// -------------------------------------------------------------
+const realtimeClients = new Set();
+
+app.get('/api/realtime/stream', (req, res) => {
+  res.setHeader('Content-Type', 'text/event-stream');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.setHeader('X-Accel-Buffering', 'no');
+  res.flushHeaders?.();
+
+  res.write(`data: ${JSON.stringify({ type: 'CONNECTED', timestamp: Date.now() })}\n\n`);
+
+  realtimeClients.add(res);
+
+  const heartbeat = setInterval(() => {
+    try {
+      res.write(': heartbeat\n\n');
+    } catch (e) {
+      clearInterval(heartbeat);
+      realtimeClients.delete(res);
+    }
+  }, 20000);
+
+  req.on('close', () => {
+    clearInterval(heartbeat);
+    realtimeClients.delete(res);
+  });
+});
+
+function broadcastRealtime(type, payload) {
+  if (!realtimeClients.size) return;
+  const data = JSON.stringify({ type, payload, timestamp: Date.now() });
+  const message = `data: ${data}\n\n`;
+  realtimeClients.forEach(client => {
+    try {
+      client.write(message);
+    } catch (err) {
+      realtimeClients.delete(client);
+    }
+  });
+}
+
+// -------------------------------------------------------------
 // File Uploads Configuration (Attachments)
 // -------------------------------------------------------------
 const UPLOADS_DIR = path.join(__dirname, 'uploads');
@@ -760,6 +804,7 @@ app.post('/api/tasks', async (req, res) => {
     }
 
     invalidateTasksCache();
+    broadcastRealtime('TASK_CREATED', task);
     res.status(201).json({ task, linkedFeedbackId: feedbackId });
   } catch (err) {
     console.error('Error creating task:', err);
@@ -862,6 +907,7 @@ app.put('/api/tasks/:id', async (req, res) => {
     }
 
     invalidateTasksCache();
+    broadcastRealtime('TASK_UPDATED', updated);
     res.json(updated);
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -883,6 +929,7 @@ app.put('/api/tasks/:id/outcome', async (req, res) => {
     const updated = await Task.findOneAndUpdate(taskQuery, { $set: patch }, { new: true });
     if (!updated) return res.status(404).json({ error: 'Task not found' });
     invalidateTasksCache();
+    broadcastRealtime('TASK_UPDATED', updated);
     res.json(updated);
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -894,6 +941,7 @@ app.delete('/api/tasks/:id', async (req, res) => {
     const deleted = await Task.findOneAndDelete({ id: req.params.id });
     if (!deleted) return res.status(404).json({ error: 'Task not found' });
     invalidateTasksCache();
+    broadcastRealtime('TASK_DELETED', { id: req.params.id, _id: deleted._id });
     res.json({ success: true, id: req.params.id, message: 'Task deleted successfully. Feedback and audit records preserved.' });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -1046,6 +1094,7 @@ app.put('/api/tasks/:id/unassign', async (req, res) => {
     );
     if (!updated) return res.status(404).json({ error: 'Task not found' });
     invalidateTasksCache();
+    broadcastRealtime('TASK_UNASSIGNED', updated);
     res.json(updated);
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -1312,6 +1361,7 @@ app.post('/api/feedbacks', async (req, res) => {
     }
 
     invalidateFeedbacksCache();
+    broadcastRealtime('FEEDBACK_CREATED', feedback);
     res.status(201).json(feedback);
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -1404,6 +1454,7 @@ app.put('/api/feedbacks/:id/candidate', async (req, res) => {
 
     invalidateTasksCache();
     invalidateFeedbacksCache();
+    broadcastRealtime('FEEDBACK_UPDATED', updated);
     res.json(updated);
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -1439,6 +1490,7 @@ app.put('/api/feedbacks/:id/marketing', async (req, res) => {
     if (!updated) return res.status(404).json({ error: 'Feedback record not found' });
     invalidateTasksCache();
     invalidateFeedbacksCache();
+    broadcastRealtime('FEEDBACK_UPDATED', updated);
     res.json(updated);
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -1506,6 +1558,7 @@ app.put('/api/sla-tickets/:id', async (req, res) => {
     );
     if (!updated) return res.status(404).json({ error: 'SLA Ticket not found' });
     invalidateTasksCache();
+    broadcastRealtime('TASK_UPDATED', updated);
     res.json(updated);
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -1540,6 +1593,7 @@ app.put('/api/tasks/:id/outcome', async (req, res) => {
     );
     if (!updated) return res.status(404).json({ error: 'Task not found' });
     invalidateTasksCache();
+    broadcastRealtime('TASK_UPDATED', updated);
     res.json(updated);
   } catch (err) {
     res.status(500).json({ error: err.message });

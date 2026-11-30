@@ -1444,9 +1444,7 @@ export default function Dashboard() {
       }
       return tTeam === tlTeam.toLowerCase() || tName.includes(tlTeam.toLowerCase());
     });
-    if (teamTasks.length === 0 && tasks && tasks.length > 0) {
-      teamTasks = tasks;
-    }
+
 
     const tasksAwaitingSr = teamTasks.filter(t => !t.assignedSrId && !t.assignedSrName);
     const activeTasks = teamTasks.filter(t => Boolean(t.assignedSrId || t.assignedSrName));
@@ -1755,7 +1753,7 @@ export default function Dashboard() {
       return belongsToMyTeam && !hasSpecificOtherSr;
     });
 
-    const finalSrTasks = mySrTasks.length > 0 ? mySrTasks : (tasks || []);
+    const finalSrTasks = mySrTasks;
 
     const feedbackReadyTasks = finalSrTasks.filter(t =>
       t.status === 'Done' || t.status === 'Completed' || t.status === 'Cleared' || t.status === 'Interview Completed' || t.status === 'Interview Completed - Feedback Pending' || t.status === 'Interview Completed - Feedback Received'

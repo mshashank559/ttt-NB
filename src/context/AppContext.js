@@ -197,6 +197,148 @@ export const AppProvider = ({ children }) => {
   const deletedUserIdsRef = useRef(new Set(['u-1795645061682', 'TTT-NB-026']));
   const isFetchingRef = useRef(false);
   const pollCountRef = useRef(0);
+  const syncBusRef = useRef(null);
+
+  // Real-Time Event Dispatcher and State Updater
+  const handleIncomingRealtimeEvent = useCallback((event) => {
+    if (!event || !event.type) return;
+    const { type, payload } = event;
+
+    if (type === 'TASK_CREATED') {
+      if (!payload || !payload.id) return;
+      if (deletedTaskIdsRef.current.has(String(payload.id))) return;
+      const normalized = isExternalRecord(payload) ? {
+        ...payload,
+        isExternal: true,
+        taskSource: 'external',
+        taskClassification: 'External',
+        teamId: 'external',
+        teamName: 'External',
+        teamLeadId: 'u-manpatel-01',
+        assignedSrId: 'u-manpatel-01',
+        assignedSrName: 'Manpatel',
+        externalCreator: payload.externalCreator || 'Manpatel',
+        externalCreatorId: payload.externalCreatorId || 'u-manpatel-01',
+        creatorName: payload.creatorName || 'Manpatel',
+        createdById: payload.createdById || 'u-manpatel-01',
+        recruiterName: payload.recruiterName || 'Manpatel',
+      } : payload;
+
+      setTasks(prev => {
+        if (prev.some(t => t.id === normalized.id || (normalized._id && t._id === normalized._id))) {
+          return prev.map(t => (t.id === normalized.id || (normalized._id && t._id === normalized._id) ? { ...t, ...normalized } : t));
+        }
+        const updated = [normalized, ...prev];
+        try { localStorage.setItem('ttt_tasks', JSON.stringify(updated)); } catch (e) {}
+        return updated;
+      });
+    } else if (type === 'TASK_UPDATED' || type === 'TASK_UNASSIGNED') {
+      if (!payload || !payload.id) return;
+      if (deletedTaskIdsRef.current.has(String(payload.id))) return;
+      setTasks(prev => {
+        const updated = prev.map(t => (t.id === payload.id || (payload._id && t._id === payload._id) ? { ...t, ...payload } : t));
+        try { localStorage.setItem('ttt_tasks', JSON.stringify(updated)); } catch (e) {}
+        return updated;
+      });
+    } else if (type === 'TASK_DELETED') {
+      if (!payload || !payload.id) return;
+      deletedTaskIdsRef.current.add(String(payload.id));
+      if (payload._id) deletedTaskIdsRef.current.add(String(payload._id));
+      setTasks(prev => {
+        const updated = prev.filter(t => t.id !== payload.id && String(t._id || '') !== String(payload.id));
+        try { localStorage.setItem('ttt_tasks', JSON.stringify(updated)); } catch (e) {}
+        return updated;
+      });
+    } else if (type === 'FEEDBACK_CREATED') {
+      if (!payload || !payload.id) return;
+      setFeedbacks(prev => {
+        if (prev.some(f => f.id === payload.id)) {
+          return prev.map(f => (f.id === payload.id ? { ...f, ...payload } : f));
+        }
+        const updated = [payload, ...prev];
+        try { localStorage.setItem('ttt_feedbacks', JSON.stringify(updated)); } catch (e) {}
+        return updated;
+      });
+    } else if (type === 'FEEDBACK_UPDATED') {
+      if (!payload || !payload.id) return;
+      setFeedbacks(prev => {
+        const updated = prev.map(f => (f.id === payload.id ? { ...f, ...payload } : f));
+        try { localStorage.setItem('ttt_feedbacks', JSON.stringify(updated)); } catch (e) {}
+        return updated;
+      });
+    }
+  }, []);
+
+  // Cross-Tab BroadcastChannel Connection
+  React.useEffect(() => {
+    if (typeof window !== 'undefined' && 'BroadcastChannel' in window) {
+      try {
+        const channel = new BroadcastChannel('ttt_realtime_sync_bus');
+        syncBusRef.current = channel;
+        const onMsg = (e) => {
+          if (e.data && e.data.type) {
+            handleIncomingRealtimeEvent(e.data);
+          }
+        };
+        channel.addEventListener('message', onMsg);
+        return () => {
+          channel.removeEventListener('message', onMsg);
+          channel.close();
+        };
+      } catch (e) {}
+    }
+  }, [handleIncomingRealtimeEvent]);
+
+  // Server-Sent Events (SSE) Live Stream Connection
+  React.useEffect(() => {
+    let eventSource = null;
+    let reconnectTimeout = null;
+    let isMounted = true;
+
+    const connectSSE = () => {
+      try {
+        eventSource = new EventSource('/api/realtime/stream');
+
+        eventSource.onopen = () => {
+          setDbConnected(true);
+        };
+
+        eventSource.onmessage = (event) => {
+          try {
+            if (!event.data || event.data.startsWith(':')) return;
+            const parsed = JSON.parse(event.data);
+            handleIncomingRealtimeEvent(parsed);
+          } catch (e) {}
+        };
+
+        eventSource.onerror = () => {
+          if (eventSource) {
+            eventSource.close();
+            eventSource = null;
+          }
+          if (isMounted) {
+            clearTimeout(reconnectTimeout);
+            reconnectTimeout = setTimeout(connectSSE, 4000);
+          }
+        };
+      } catch (err) {
+        if (isMounted) {
+          clearTimeout(reconnectTimeout);
+          reconnectTimeout = setTimeout(connectSSE, 5000);
+        }
+      }
+    };
+
+    connectSSE();
+
+    return () => {
+      isMounted = false;
+      clearTimeout(reconnectTimeout);
+      if (eventSource) {
+        eventSource.close();
+      }
+    };
+  }, [handleIncomingRealtimeEvent]);
 
   // Live Sync with MongoDB Atlas Backend (Mumbai Region)
   React.useEffect(() => {
@@ -491,8 +633,6 @@ export const AppProvider = ({ children }) => {
           (u.email && u.email.toLowerCase() === String(userIdentifier).toLowerCase())
         );
       user = (users || []).find(match) || (USERS || []).find(match);
-    } else if (roleId) {
-      user = (users || []).find(u => u.role === roleId) || (USERS || []).find(u => u.role === roleId);
     }
 
     if (!user) {
@@ -501,7 +641,7 @@ export const AppProvider = ({ children }) => {
     }
 
     const finalRole = user.role || roleId;
-    const finalUserId = user.id || user._id || user.empId || user.email;
+    const finalUserId = user.email || user.id || user._id || user.empId;
     setCurrentRole(finalRole);
     setCurrentUserId(finalUserId);
 
@@ -713,6 +853,7 @@ export const AppProvider = ({ children }) => {
       } catch (e) {}
       return updated;
     });
+    syncBusRef.current?.postMessage({ type: 'TASK_CREATED', payload: newTask });
 
     // Also auto-create linked feedback session for Marketing/External console
     const matchingTse = TECH_SUPPORT_TEAM.find(t =>
@@ -838,6 +979,7 @@ export const AppProvider = ({ children }) => {
       } catch (e) {}
       return updatedList;
     });
+    syncBusRef.current?.postMessage({ type: 'TASK_UPDATED', payload: { id: resolvedId, ...patch } });
 
     // Persist to MongoDB Atlas via PUT endpoint
     fetch(`/api/tasks/${resolvedId}`, {
@@ -942,16 +1084,16 @@ export const AppProvider = ({ children }) => {
   }, [currentUser, updateTask]);
 
   const deleteTask = useCallback((id) => {
-    if (id) {
-      deletedTaskIdsRef.current.add(String(id));
-    }
+    if (!id) return;
+    deletedTaskIdsRef.current.add(String(id));
     setTasks(prev => {
-      const updated = prev.filter(t => String(t.id) !== String(id));
+      const updated = prev.filter(t => String(t.id) !== String(id) && String(t._id || '') !== String(id));
       try {
         localStorage.setItem('ttt_tasks', JSON.stringify(updated));
       } catch (e) {}
       return updated;
     });
+    syncBusRef.current?.postMessage({ type: 'TASK_DELETED', payload: { id } });
     fetch(`/api/tasks/${id}`, {
       method: 'DELETE',
     }).catch(err => console.warn('Failed to delete task on server:', err));
