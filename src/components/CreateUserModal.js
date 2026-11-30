@@ -120,7 +120,7 @@ export default function CreateUserModal({ open, onOpenChange }) {
     if (random) setAvatar(random.url);
   };
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
 
     if (!isAuthorized) {
@@ -174,7 +174,11 @@ export default function CreateUserModal({ open, onOpenChange }) {
       status: 'Active',
     };
 
-    addUser(newUser);
+    try {
+      await addUser(newUser);
+    } catch (err) {
+      console.error('Error adding user:', err);
+    }
 
     // Reset form
     setName('');

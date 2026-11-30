@@ -210,7 +210,7 @@ export function EditUserModal({ user, open, onOpenChange }) {
     }
   };
 
-  const handleSave = (e) => {
+  const handleSave = async (e) => {
     e.preventDefault();
 
     if (!name.trim()) {
@@ -241,7 +241,12 @@ export function EditUserModal({ user, open, onOpenChange }) {
       avatar,
     };
 
-    updateUser(user.id || user._id, updatedData);
+    try {
+      await updateUser(user.id || user._id, updatedData);
+    } catch (err) {
+      console.error('Error updating user:', err);
+    }
+
     setIsSubmitting(false);
     onOpenChange(false);
   };

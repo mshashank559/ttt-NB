@@ -6,9 +6,10 @@ import { toast } from 'sonner';
 import { USERS } from '../data/mockData';
 
 export default function Login() {
-  const { loginAs, users } = useApp();
+  const { loginAs, users, setUsers } = useApp();
   const navigate = useNavigate();
   const [showPassword, setShowPassword] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const [email, setEmail] = useState(() => {
     try {
       return localStorage.getItem('ttt_remembered_email') || '';
@@ -17,6 +18,28 @@ export default function Login() {
     }
   });
   const [password, setPassword] = useState('');
+
+  // Proactively fetch latest users from MongoDB Atlas on login screen
+  useEffect(() => {
+    let isMounted = true;
+    fetch('/api/users')
+      .then(res => res.ok ? res.json() : null)
+      .then(liveUsers => {
+        if (isMounted && Array.isArray(liveUsers) && liveUsers.length > 0) {
+          if (setUsers) {
+            setUsers(prev => {
+              const ids = new Set(liveUsers.map(u => u.id || String(u._id)));
+              const remaining = (prev || []).filter(p => !ids.has(p.id) && !ids.has(String(p._id)));
+              const merged = [...liveUsers, ...remaining];
+              try { localStorage.setItem('ttt_users', JSON.stringify(merged)); } catch (e) {}
+              return merged;
+            });
+          }
+        }
+      })
+      .catch(() => {});
+    return () => { isMounted = false; };
+  }, [setUsers]);
 
   // Generate static random values once per mount for background liquid blobs
   const blobsData = useMemo(() => {
@@ -49,53 +72,77 @@ export default function Login() {
     return () => document.removeEventListener('mousemove', handleMouseMove);
   }, []);
 
-  const handleLogin = (e) => {
+  const handleLogin = async (e) => {
     e.preventDefault();
-    const cleanEmail = (email || '').trim().toLowerCase();
-    if (!cleanEmail) {
+    const cleanId = (email || '').trim();
+    if (!cleanId) {
       toast.error('Please enter your ID / Email');
       return;
     }
 
     try {
-      localStorage.setItem('ttt_remembered_email', cleanEmail);
+      localStorage.setItem('ttt_remembered_email', cleanId.toLowerCase());
     } catch (err) {}
 
+    setIsSubmitting(true);
+
+    // 1. Direct Live MongoDB Atlas Authentication Check
+    try {
+      const res = await fetch('/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ identifier: cleanId, password }),
+      });
+
+      if (res.ok) {
+        const data = await res.json();
+        if (data && data.user) {
+          const u = data.user;
+          loginAs(u.role, u.email || u.id || u.empId, u);
+          setIsSubmitting(false);
+          navigate('/dashboard');
+          return;
+        }
+      } else if (res.status === 401) {
+        const errData = await res.json().catch(() => ({}));
+        toast.error(errData.error || 'Invalid Password. Please check your credentials.');
+        setIsSubmitting(false);
+        return;
+      }
+    } catch (err) {
+      console.warn('Backend /api/auth/login unreachable, trying local credentials:', err);
+    }
+
+    // 2. Client-side fallback check (for offline/cached environments)
+    const cleanEmail = cleanId.toLowerCase();
     const allUsers = users && users.length > 0 ? users : USERS;
     const found = allUsers.find(u => 
       (u.email || '').toLowerCase() === cleanEmail ||
       (u.empId || '').toLowerCase() === cleanEmail ||
       (u.tttNbId || '').toLowerCase() === cleanEmail ||
-      (u.id || '').toLowerCase() === cleanEmail
+      (u.id || '').toLowerCase() === cleanEmail ||
+      (u.name || '').toLowerCase() === cleanEmail
     ) || USERS.find(u => 
       (u.email || '').toLowerCase() === cleanEmail ||
       (u.empId || '').toLowerCase() === cleanEmail ||
       (u.tttNbId || '').toLowerCase() === cleanEmail ||
-      (u.id || '').toLowerCase() === cleanEmail
+      (u.id || '').toLowerCase() === cleanEmail ||
+      (u.name || '').toLowerCase() === cleanEmail
     );
 
     if (found) {
       if (password && found.password && found.password !== password) {
         toast.error('Invalid Password. Please check your credentials.');
+        setIsSubmitting(false);
         return;
       }
-      loginAs(found.role, found.email || found.id || found._id || found.empId);
+      loginAs(found.role, found.email || found.id || found._id || found.empId, found);
+      setIsSubmitting(false);
       navigate('/dashboard');
       return;
     }
 
-    // Also match if user entered exact name (e.g. "shashank mishra" or "himanshu barot")
-    const foundByName = allUsers.find(u => (u.name || '').toLowerCase() === cleanEmail) || USERS.find(u => (u.name || '').toLowerCase() === cleanEmail);
-    if (foundByName) {
-      if (password && foundByName.password && foundByName.password !== password) {
-        toast.error('Invalid Password. Please check your credentials.');
-        return;
-      }
-      loginAs(foundByName.role, foundByName.email || foundByName.id || foundByName._id || foundByName.empId);
-      navigate('/dashboard');
-      return;
-    }
-
+    setIsSubmitting(false);
     toast.error('No account found with this ID. Please check your credentials.');
   };
 
@@ -451,8 +498,9 @@ export default function Login() {
               type="submit"
               data-testid="login-submit-btn"
               className="btn-base"
+              disabled={isSubmitting}
             >
-              LOG IN
+              {isSubmitting ? 'SIGNING IN...' : 'LOG IN'}
             </button>
           </div>
         </form>

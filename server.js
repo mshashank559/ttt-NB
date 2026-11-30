@@ -421,6 +421,54 @@ app.post('/api/seed', async (req, res) => {
 });
 
 
+// ----------------- AUTH ENDPOINTS -----------------
+app.post('/api/auth/login', async (req, res) => {
+  try {
+    const { identifier, password } = req.body || {};
+    const cleanId = String(identifier || '').trim();
+    if (!cleanId) {
+      return res.status(400).json({ error: 'Please enter your ID or Email' });
+    }
+
+    const cleanIdLower = cleanId.toLowerCase();
+    const escapeRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+    // Query across email, empId, tttNbId, id, or name (case-insensitive)
+    const user = await User.findOne({
+      $or: [
+        { email: { $regex: new RegExp(`^${escapeRegex(cleanIdLower)}$`, 'i') } },
+        { empId: { $regex: new RegExp(`^${escapeRegex(cleanId)}$`, 'i') } },
+        { tttNbId: { $regex: new RegExp(`^${escapeRegex(cleanId)}$`, 'i') } },
+        { id: { $regex: new RegExp(`^${escapeRegex(cleanId)}$`, 'i') } },
+        { name: { $regex: new RegExp(`^${escapeRegex(cleanId)}$`, 'i') } }
+      ]
+    }).lean();
+
+    if (!user) {
+      return res.status(404).json({ error: 'No account found with this ID. Please check your credentials.' });
+    }
+
+    // Verify password if provided on user record
+    const expectedPass = user.password || 'NetBounce@2026';
+    if (password && expectedPass && expectedPass !== password) {
+      return res.status(401).json({ error: 'Invalid Password. Please check your credentials.' });
+    }
+
+    const normalized = {
+      ...user,
+      id: user.id || String(user._id),
+    };
+
+    return res.status(200).json({
+      success: true,
+      user: normalized
+    });
+  } catch (err) {
+    console.error('Error during /api/auth/login:', err);
+    res.status(500).json({ error: 'Server authentication error: ' + err.message });
+  }
+});
+
 // ----------------- USERS ENDPOINTS -----------------
 app.get('/api/users', async (req, res) => {
   try {
@@ -443,7 +491,7 @@ app.get('/api/users', async (req, res) => {
 
 app.post('/api/users', async (req, res) => {
   try {
-    const userData = req.body;
+    const userData = { ...req.body };
     const requesterRole = req.body.requesterRole || req.headers['x-user-role'];
 
     // TSM can ONLY create TSE and TSM users
@@ -451,16 +499,48 @@ app.post('/api/users', async (req, res) => {
       return res.status(403).json({ error: 'TSM is only authorized to create credentials for TSE and TSM.' });
     }
 
-    const existing = await User.findOne({ email: userData.email?.toLowerCase() });
-    if (existing) {
-      return res.status(400).json({ error: 'User with this email already exists' });
+    if (!userData.tttNbId && userData.empId) {
+      userData.tttNbId = userData.empId;
     }
-    const user = new User({
-      ...userData,
-      email: userData.email?.toLowerCase(),
+    if (!userData.empId && userData.tttNbId) {
+      userData.empId = userData.tttNbId;
+    }
+    if (!userData.id) {
+      userData.id = `u-${Date.now()}`;
+    }
+
+    const cleanEmail = userData.email?.toLowerCase().trim();
+    const existing = await User.findOne({
+      $or: [
+        ...(cleanEmail ? [{ email: cleanEmail }] : []),
+        ...(userData.id ? [{ id: userData.id }] : []),
+        ...(userData.empId ? [{ empId: userData.empId }] : [])
+      ]
     });
-    await user.save();
-    res.status(201).json(user);
+
+    let savedUser;
+    if (existing) {
+      savedUser = await User.findOneAndUpdate(
+        { _id: existing._id },
+        { $set: { ...userData, email: cleanEmail || existing.email } },
+        { returnDocument: 'after' }
+      );
+    } else {
+      const user = new User({
+        ...userData,
+        email: cleanEmail,
+      });
+      savedUser = await user.save();
+    }
+
+    const cleanUser = savedUser.toObject ? savedUser.toObject() : savedUser;
+    cleanUser.id = cleanUser.id || String(cleanUser._id);
+
+    try {
+      broadcastRealtime('USER_CREATED', cleanUser);
+    } catch (e) {}
+
+    res.status(201).json(cleanUser);
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -473,6 +553,12 @@ app.put('/api/users/:id', async (req, res) => {
     const updateData = { ...req.body };
     if (updateData.empId && !updateData.tttNbId) {
       updateData.tttNbId = updateData.empId;
+    }
+    if (updateData.tttNbId && !updateData.empId) {
+      updateData.empId = updateData.tttNbId;
+    }
+    if (updateData.email) {
+      updateData.email = updateData.email.toLowerCase().trim();
     }
     const requesterRole = req.body.requesterRole || req.headers['x-user-role'];
 
@@ -489,7 +575,7 @@ app.put('/api/users/:id', async (req, res) => {
     // TSM can ONLY update TSE and TSM users, and cannot elevate to other roles
     if (requesterRole === 'tsm') {
       const targetUser = await User.findOne(userQuery);
-      if (!targetUser || !['tse', 'tsm'].includes(targetUser.role)) {
+      if (targetUser && !['tse', 'tsm'].includes(targetUser.role)) {
         return res.status(403).json({ error: 'TSM is only authorized to edit TSE and TSM accounts.' });
       }
       if (updateData.role && !['tse', 'tsm'].includes(updateData.role)) {
@@ -499,13 +585,27 @@ app.put('/api/users/:id', async (req, res) => {
 
     const user = await User.findOneAndUpdate(
       userQuery,
-      { $set: updateData },
-      { returnDocument: 'after' }
+      { 
+        $set: updateData,
+        $setOnInsert: {
+          id: updateData.id || userId,
+          name: updateData.name || 'User',
+          email: updateData.email || `${userId}@netbounceplacement.com`,
+          role: updateData.role || 'tse',
+          status: 'Active'
+        }
+      },
+      { returnDocument: 'after', upsert: true }
     );
-    if (!user) {
-      return res.status(404).json({ error: 'User not found' });
-    }
-    res.json(user);
+
+    const cleanUser = user.toObject ? user.toObject() : user;
+    cleanUser.id = cleanUser.id || String(cleanUser._id);
+
+    try {
+      broadcastRealtime('USER_UPDATED', cleanUser);
+    } catch (e) {}
+
+    res.json(cleanUser);
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

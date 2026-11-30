@@ -633,24 +633,40 @@ export const AppProvider = ({ children }) => {
     // Dark mode disabled by project requirements
   }, []);
 
-  const loginAs = useCallback((roleId, userIdentifier) => {
-    let user = null;
-    if (userIdentifier) {
+  const loginAs = useCallback((roleId, userIdentifier, explicitUser = null) => {
+    let user = explicitUser;
+    if (!user && userIdentifier) {
       const match = (u) =>
         u && (
           u.id === userIdentifier ||
           String(u._id || '') === String(userIdentifier) ||
           u.empId === userIdentifier ||
           u.tttNbId === userIdentifier ||
-          (u.email && u.email.toLowerCase() === String(userIdentifier).toLowerCase())
+          (u.email && u.email.toLowerCase() === String(userIdentifier).toLowerCase()) ||
+          (u.name && u.name.toLowerCase() === String(userIdentifier).toLowerCase())
         );
       user = (users || []).find(match) || (USERS || []).find(match);
+    } else if (!user && !userIdentifier) {
+      user = (users || []).find(u => u.role === roleId) || (USERS || []).find(u => u.role === roleId);
     }
 
     if (!user) {
       toast.error('User account could not be found.');
       return;
     }
+
+    // Ensure user is present in memory and localStorage
+    setUsers(prev => {
+      const exists = prev.some(u => u.id === user.id || (u.email && u.email === user.email) || (u.empId && u.empId === user.empId));
+      if (!exists) {
+        const next = [user, ...prev];
+        if (typeof window !== 'undefined') {
+          try { localStorage.setItem('ttt_users', JSON.stringify(next)); } catch (e) {}
+        }
+        return next;
+      }
+      return prev;
+    });
 
     const finalRole = user.role || roleId;
     const finalUserId = user.email || user.id || user._id || user.empId;
@@ -687,9 +703,10 @@ export const AppProvider = ({ children }) => {
     toast.info('Signed out successfully.');
   }, []);
 
-  const addUser = useCallback((newUser) => {
+  const addUser = useCallback(async (newUser) => {
+    // 1. Instant optimistic local update
     setUsers(prev => {
-      const updated = [newUser, ...prev];
+      const updated = [newUser, ...prev.filter(u => u.id !== newUser.id && u.email !== newUser.email)];
       if (typeof window !== 'undefined') {
         try {
           localStorage.setItem('ttt_users', JSON.stringify(updated));
@@ -698,18 +715,38 @@ export const AppProvider = ({ children }) => {
       return updated;
     });
 
-    // Also sync to backend API if available
-    fetch('/api/users', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(newUser),
-    }).catch(() => { });
+    // 2. Active sync to backend API with authoritative return
+    try {
+      const res = await fetch('/api/users', {
+        method: 'POST',
+        headers: { 
+          'Content-Type': 'application/json',
+          'x-user-role': currentRole || 'management'
+        },
+        body: JSON.stringify({ ...newUser, requesterRole: currentRole || 'management' }),
+      });
+      if (res.ok) {
+        const saved = await res.json();
+        const normalized = { ...saved, id: saved.id || String(saved._id) };
+        setUsers(prev => {
+          const merged = prev.map(u => (u.id === newUser.id || u.email === newUser.email) ? { ...u, ...normalized } : u);
+          try { localStorage.setItem('ttt_users', JSON.stringify(merged)); } catch (e) {}
+          return merged;
+        });
+      } else {
+        const errData = await res.json().catch(() => ({}));
+        console.warn('Backend user create warning:', errData.error);
+      }
+    } catch (err) {
+      console.warn('Failed to sync new user to server:', err);
+    }
 
     const roleName = ROLES[newUser.role]?.label || newUser.role;
     toast.success(`User "${newUser.name}" provisioned as ${roleName}!`);
-  }, []);
+  }, [currentRole]);
 
-  const updateUser = useCallback((userId, updatedData) => {
+  const updateUser = useCallback(async (userId, updatedData) => {
+    // 1. Instant optimistic local update
     setUsers(prev => {
       const updated = prev.map(u => {
         if (u.id === userId || u._id === userId || u.empId === userId || u.tttNbId === userId) {
@@ -734,15 +771,31 @@ export const AppProvider = ({ children }) => {
       }
     }
 
-    // Sync to MongoDB Atlas backend
-    fetch(`/api/users/${encodeURIComponent(userId)}`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(updatedData),
-    }).catch(err => console.warn('Failed to sync user update to server:', err));
+    // 2. Active sync to MongoDB Atlas backend with authoritative return
+    try {
+      const res = await fetch(`/api/users/${encodeURIComponent(userId)}`, {
+        method: 'PUT',
+        headers: { 
+          'Content-Type': 'application/json',
+          'x-user-role': currentRole || 'management'
+        },
+        body: JSON.stringify({ ...updatedData, requesterRole: currentRole || 'management' }),
+      });
+      if (res.ok) {
+        const saved = await res.json();
+        const normalized = { ...saved, id: saved.id || String(saved._id) };
+        setUsers(prev => {
+          const merged = prev.map(u => (u.id === userId || u._id === userId || u.empId === userId || u.tttNbId === userId) ? { ...u, ...normalized } : u);
+          try { localStorage.setItem('ttt_users', JSON.stringify(merged)); } catch (e) {}
+          return merged;
+        });
+      }
+    } catch (err) {
+      console.warn('Failed to sync user update to server:', err);
+    }
 
     toast.success('User updated successfully.');
-  }, [currentUserId, currentUser]);
+  }, [currentUserId, currentUser, currentRole]);
 
   const deleteUser = useCallback((userId) => {
     deletedUserIdsRef.current.add(String(userId));
