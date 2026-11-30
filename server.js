@@ -907,8 +907,9 @@ app.put('/api/tasks/:id', async (req, res) => {
     }
 
     invalidateTasksCache();
-    broadcastRealtime('TASK_UPDATED', updated);
-    res.json(updated);
+    const cleanUpdated = updated.toObject ? updated.toObject() : updated;
+    broadcastRealtime('TASK_UPDATED', cleanUpdated);
+    res.json(cleanUpdated);
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -929,8 +930,9 @@ app.put('/api/tasks/:id/outcome', async (req, res) => {
     const updated = await Task.findOneAndUpdate(taskQuery, { $set: patch }, { new: true });
     if (!updated) return res.status(404).json({ error: 'Task not found' });
     invalidateTasksCache();
-    broadcastRealtime('TASK_UPDATED', updated);
-    res.json(updated);
+    const cleanUpdated = updated.toObject ? updated.toObject() : updated;
+    broadcastRealtime('TASK_UPDATED', cleanUpdated);
+    res.json(cleanUpdated);
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -1094,8 +1096,9 @@ app.put('/api/tasks/:id/unassign', async (req, res) => {
     );
     if (!updated) return res.status(404).json({ error: 'Task not found' });
     invalidateTasksCache();
-    broadcastRealtime('TASK_UNASSIGNED', updated);
-    res.json(updated);
+    const cleanUpdated = updated.toObject ? updated.toObject() : updated;
+    broadcastRealtime('TASK_UNASSIGNED', cleanUpdated);
+    res.json(cleanUpdated);
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -1558,8 +1561,9 @@ app.put('/api/sla-tickets/:id', async (req, res) => {
     );
     if (!updated) return res.status(404).json({ error: 'SLA Ticket not found' });
     invalidateTasksCache();
-    broadcastRealtime('TASK_UPDATED', updated);
-    res.json(updated);
+    const cleanUpdated = updated.toObject ? updated.toObject() : updated;
+    broadcastRealtime('TASK_UPDATED', cleanUpdated);
+    res.json(cleanUpdated);
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -1593,8 +1597,9 @@ app.put('/api/tasks/:id/outcome', async (req, res) => {
     );
     if (!updated) return res.status(404).json({ error: 'Task not found' });
     invalidateTasksCache();
-    broadcastRealtime('TASK_UPDATED', updated);
-    res.json(updated);
+    const cleanUpdated = updated.toObject ? updated.toObject() : updated;
+    broadcastRealtime('TASK_UPDATED', cleanUpdated);
+    res.json(cleanUpdated);
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

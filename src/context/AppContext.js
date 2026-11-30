@@ -198,6 +198,7 @@ export const AppProvider = ({ children }) => {
   const isFetchingRef = useRef(false);
   const pollCountRef = useRef(0);
   const syncBusRef = useRef(null);
+  const recentlyUpdatedTaskMap = useRef(new Map());
 
   // Real-Time Event Dispatcher and State Updater
   const handleIncomingRealtimeEvent = useCallback((event) => {
@@ -397,7 +398,18 @@ export const AppProvider = ({ children }) => {
               const recentLocalExtTasks = (prev || []).filter(pt =>
                 !liveIds.has(String(pt.id)) && isExternalRecord(pt)
               );
-              const merged = [...recentLocalExtTasks, ...normalizedTasks];
+
+              // Smart merge: Protect recent user mutations against stale server polling responses
+              const now = Date.now();
+              const protectedTasks = normalizedTasks.map(serverTask => {
+                const recent = recentlyUpdatedTaskMap.current.get(String(serverTask.id));
+                if (recent && (now - recent.timestamp < 15000)) {
+                  return { ...serverTask, ...recent.patch };
+                }
+                return serverTask;
+              });
+
+              const merged = [...recentLocalExtTasks, ...protectedTasks];
               try {
                 localStorage.setItem('ttt_tasks', JSON.stringify(merged));
               } catch (e) {}
@@ -962,6 +974,13 @@ export const AppProvider = ({ children }) => {
       return;
     }
 
+    // Lock this task locally so background polling never reverts the user's immediate action
+    const existingLock = recentlyUpdatedTaskMap.current.get(String(resolvedId));
+    recentlyUpdatedTaskMap.current.set(String(resolvedId), {
+      patch: { ...(existingLock?.patch || {}), ...patch },
+      timestamp: Date.now(),
+    });
+
     setTasks(prev => {
       const updatedList = prev.map(t => {
         if (t.id !== resolvedId && t._id !== resolvedId) return t;
@@ -984,9 +1003,24 @@ export const AppProvider = ({ children }) => {
     // Persist to MongoDB Atlas via PUT endpoint
     fetch(`/api/tasks/${resolvedId}`, {
       method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        'x-user-role': currentRole || '',
+      },
       body: JSON.stringify(patch),
-    }).catch(() => {});
+    })
+      .then(res => res.ok ? res.json() : null)
+      .then(serverUpdated => {
+        if (serverUpdated && (serverUpdated.id || serverUpdated._id)) {
+          // Reconcile with authoritative server response
+          setTasks(prev => {
+            const updated = prev.map(t => (t.id === serverUpdated.id || (serverUpdated._id && t._id === serverUpdated._id)) ? { ...t, ...serverUpdated } : t);
+            try { localStorage.setItem('ttt_tasks', JSON.stringify(updated)); } catch (e) {}
+            return updated;
+          });
+        }
+      })
+      .catch(() => {});
 
     // Sync date and key attributes to linked feedback in state
     if (patch.date || patch.interviewDateTime || patch.candidateName || patch.companyName || patch.position) {
@@ -1110,11 +1144,14 @@ export const AppProvider = ({ children }) => {
     updateTask(id, unassignPatch, `TSE unassigned by ${currentUser?.name || 'TSM'}. Task ready for reassignment.`);
     fetch(`/api/tasks/${id}/unassign`, {
       method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ by: currentUser?.name || 'TSM' }),
+      headers: { 
+        'Content-Type': 'application/json',
+        'x-user-role': currentRole || '',
+      },
+      body: JSON.stringify({ by: currentUser?.name || 'TSM', currentRole: currentRole || '' }),
     }).catch(err => console.warn('Failed to unassign task on server:', err));
     toast.success(`Task ${id} has been unassigned.`);
-  }, [currentUser, updateTask]);
+  }, [currentUser, currentRole, updateTask]);
 
   const addMarketingReview = useCallback((feedbackId, reviewData) => {
     if (currentRole === 'marketing_tl') {
