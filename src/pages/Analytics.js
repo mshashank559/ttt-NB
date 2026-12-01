@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { Navigate } from 'react-router-dom';
 import {
   ResponsiveContainer, LineChart, Line, BarChart, Bar, PieChart, Pie, Cell,
   XAxis, YAxis, Tooltip as RTooltip, CartesianGrid, AreaChart, Area, Legend
@@ -13,7 +14,7 @@ const palette = ['#3B82F6', '#10B981', '#8B5CF6', '#F59E0B', '#06B6D4', '#EC4899
 const tipStyle = { backgroundColor: '#FFFFFF', border: '1px solid #E2E8F0', borderRadius: 10, color: '#0F172A', fontSize: 12, boxShadow: '0 4px 12px rgba(0,0,0,0.08)' };
 
 export default function Analytics() {
-  const { tasks, visibleInterviews, users } = useApp();
+  const { tasks, visibleInterviews, users, candidateSagaEnabled } = useApp();
   const [filters, setFilters] = useState({ range: '7d', team: 'all', tse: 'all', tsm: 'all', status: 'all', priority: 'all' });
 
   const tsms = useMemo(() => users.filter(u => u.role === 'tsm'), [users]);
@@ -186,6 +187,10 @@ export default function Analytics() {
   ], [visibleInterviews]);
 
   const hasInterviewData = (visibleInterviews || []).length > 0;
+
+  if (!candidateSagaEnabled) {
+    return <Navigate to="/dashboard" replace />;
+  }
 
   return (
     <div className="space-y-6">

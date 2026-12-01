@@ -81,7 +81,7 @@ const Sidebar = ({ mobile, onClose, onOpenAvatarModal }) => {
       ...sec,
       items: sec.items.filter(it => {
         if (!allowed.includes(it.key)) return false;
-        if (!candidateSagaEnabled && currentRole === 'external_user' && it.key === 'feedback') return false;
+        if (!candidateSagaEnabled && (it.key === 'feedback' || it.key === 'analytics')) return false;
         return true;
       }),
     })).filter(sec => sec.items.length);
@@ -315,7 +315,7 @@ const Sidebar = ({ mobile, onClose, onOpenAvatarModal }) => {
 };
 
 const CommandPalette = () => {
-  const { cmdOpen, setCmdOpen, tasks, visibleInterviews, users, currentRole } = useApp();
+  const { cmdOpen, setCmdOpen, tasks, visibleInterviews, users, currentRole, candidateSagaEnabled } = useApp();
   const navigate = useNavigate();
 
   useEffect(() => {
@@ -337,7 +337,7 @@ const CommandPalette = () => {
       <CommandList>
         <CommandEmpty>No results found.</CommandEmpty>
         <CommandGroup heading="Navigate">
-          {permissionsByRole[currentRole]?.map(mod => (
+          {permissionsByRole[currentRole]?.filter(mod => candidateSagaEnabled || (mod !== 'feedback' && mod !== 'analytics')).map(mod => (
             <CommandItem key={mod} onSelect={() => go(`/${mod}`)}>Go to {mod}</CommandItem>
           ))}
         </CommandGroup>

@@ -26,7 +26,7 @@ const RequireAuth = ({ children, module }) => {
     if (!currentRole) navigate('/login', { replace: true });
   }, [currentRole, navigate]);
   if (!currentRole) return null;
-  if (!candidateSagaEnabled && currentRole === 'external_user' && module === 'feedback') {
+  if (!candidateSagaEnabled && (module === 'feedback' || module === 'analytics')) {
     return <Navigate to="/dashboard" replace />;
   }
   if (module && !permissionsByRole[currentRole].includes(module)) {

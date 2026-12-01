@@ -1138,8 +1138,9 @@ export default function ReportsPage() {
       {/* ========================================================================= */}
       {/* TOP SECTION — THREE BALANCED INSIGHT BOXES (NetBounce Royal Blue Design) */}
       {/* ========================================================================= */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+      <div className={`grid grid-cols-1 ${candidateSagaEnabled ? 'md:grid-cols-3' : 'md:grid-cols-1'} gap-4`}>
         {/* CARD 1: TOP PERFORMING TSES */}
+        {candidateSagaEnabled && (
         <div className="p-4 rounded-2xl bg-white border border-slate-200 hover:border-blue-400 transition-all shadow-sm flex flex-col justify-between">
           <div>
             <div className="flex items-center justify-between mb-3">
@@ -1202,6 +1203,7 @@ export default function ReportsPage() {
             <ChevronRight size={12} className="text-blue-600" />
           </div>
         </div>
+        )}
 
         {/* CARD 2: INTERVIEW TECHNOLOGIES & JOB ROLES (WITH EXPANDABLE VIEW ALL) */}
         <div className="p-4 rounded-2xl bg-white border border-slate-200 hover:border-blue-400 transition-all shadow-sm flex flex-col justify-between">
@@ -1272,6 +1274,7 @@ export default function ReportsPage() {
         </div>
 
         {/* CARD 3: LOW PERFORMING TSES / ATTENTION NEEDED */}
+        {candidateSagaEnabled && (
         <div className="p-4 rounded-2xl bg-white border border-slate-200 hover:border-rose-400 transition-all shadow-sm flex flex-col justify-between">
           <div>
             <div className="flex items-center justify-between mb-3">
@@ -1337,6 +1340,7 @@ export default function ReportsPage() {
             <span className="text-slate-400">(Not counted as low)</span>
           </div>
         </div>
+        )}
       </div>
 
       {/* ========================================================================= */}
@@ -1546,15 +1550,17 @@ export default function ReportsPage() {
                     <ArrowUpDown size={12} className={sortBy === 'candidatesHandled' ? 'text-blue-600' : 'text-slate-400'} />
                   </div>
                 </th>
-                <th
-                  className="py-3 px-4 cursor-pointer hover:text-slate-900 transition-colors"
-                  onClick={() => toggleSort('overallRating')}
-                >
-                  <div className="flex items-center gap-1.5">
-                    <span>Overall Rating</span>
-                    <ArrowUpDown size={12} className={sortBy === 'overallRating' ? 'text-blue-600' : 'text-slate-400'} />
-                  </div>
-                </th>
+                {candidateSagaEnabled && (
+                  <th
+                    className="py-3 px-4 cursor-pointer hover:text-slate-900 transition-colors"
+                    onClick={() => toggleSort('overallRating')}
+                  >
+                    <div className="flex items-center gap-1.5">
+                      <span>Overall Rating</span>
+                      <ArrowUpDown size={12} className={sortBy === 'overallRating' ? 'text-blue-600' : 'text-slate-400'} />
+                    </div>
+                  </th>
+                )}
                 <th
                   className="py-3 px-4 cursor-pointer hover:text-slate-900 transition-colors"
                   onClick={() => toggleSort('performance')}
@@ -1570,7 +1576,7 @@ export default function ReportsPage() {
             <tbody className="divide-y divide-slate-100">
               {sortedTseList.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="py-12 text-center text-slate-500">
+                  <td colSpan={candidateSagaEnabled ? 7 : 6} className="py-12 text-center text-slate-500">
                     No Technical Support Engineers match the applied criteria.
                   </td>
                 </tr>
@@ -1620,12 +1626,14 @@ export default function ReportsPage() {
                     </td>
 
                     {/* Column 5: Overall Rating (Stars Display) */}
-                    <td className="py-3.5 px-4 whitespace-nowrap">
-                      <StarRating rating={tse.overallRating} size={15} showLabel={true} />
-                      <div className="text-[10px] text-slate-500 mt-0.5">
-                        {tse.candidateCount > 0 ? `${tse.candidateCount} Cand` : '0 Cand'} • {tse.marketingCount > 0 ? `${tse.marketingCount} Mkt` : '0 Mkt'}
-                      </div>
-                    </td>
+                    {candidateSagaEnabled && (
+                      <td className="py-3.5 px-4 whitespace-nowrap">
+                        <StarRating rating={tse.overallRating} size={15} showLabel={true} />
+                        <div className="text-[10px] text-slate-500 mt-0.5">
+                          {tse.candidateCount > 0 ? `${tse.candidateCount} Cand` : '0 Cand'} • {tse.marketingCount > 0 ? `${tse.marketingCount} Mkt` : '0 Mkt'}
+                        </div>
+                      </td>
+                    )}
 
                     {/* Column 6: Performance */}
                     <td className="py-3.5 px-4">
@@ -1719,23 +1727,22 @@ export default function ReportsPage() {
           {/* Modal Body: Feedback Breakdown Summary & Candidate Line Items */}
           <div className="p-6 overflow-y-auto space-y-6 flex-1 text-xs">
             {/* Feedback Breakdown Summary KPI Cards */}
+            {candidateSagaEnabled && (
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               {/* Candidate Rating Box */}
-              {candidateSagaEnabled && (
-                <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-1">
-                  <div className="text-[10px] uppercase tracking-wider font-bold text-slate-500">Candidate Feedback</div>
-                  <div className="flex items-center gap-1.5 mt-1">
-                    <Star size={16} className="text-amber-500 fill-amber-400" />
-                    <span className="text-lg font-bold text-slate-900 tabular-nums">
-                      {drillDownTse?.candidateAvg !== null ? drillDownTse?.candidateAvg.toFixed(2) : 'N/A'}
-                    </span>
-                    <span className="text-slate-500 text-xs">/ 5</span>
-                  </div>
-                  <div className="text-[10px] text-slate-500">
-                    {drillDownTse?.candidateCount} verified candidate submissions
-                  </div>
+              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-1">
+                <div className="text-[10px] uppercase tracking-wider font-bold text-slate-500">Candidate Feedback</div>
+                <div className="flex items-center gap-1.5 mt-1">
+                  <Star size={16} className="text-amber-500 fill-amber-400" />
+                  <span className="text-lg font-bold text-slate-900 tabular-nums">
+                    {drillDownTse?.candidateAvg !== null ? drillDownTse?.candidateAvg.toFixed(2) : 'N/A'}
+                  </span>
+                  <span className="text-slate-500 text-xs">/ 5</span>
                 </div>
-              )}
+                <div className="text-[10px] text-slate-500">
+                  {drillDownTse?.candidateCount} verified candidate submissions
+                </div>
+              </div>
 
               {/* Marketing Review Box */}
               <div className="p-3.5 rounded-xl bg-purple-50/50 border border-purple-200 space-y-1">
@@ -1766,6 +1773,7 @@ export default function ReportsPage() {
                 </div>
               </div>
             </div>
+            )}
 
             {/* Candidate Details Table */}
             <div>
@@ -1789,15 +1797,19 @@ export default function ReportsPage() {
                       <th className="py-2.5 px-3">Company</th>
                       <th className="py-2.5 px-3">Round</th>
                       <th className="py-2.5 px-3">Type</th>
-                      <th className="py-2.5 px-3">Cand Rating</th>
-                      <th className="py-2.5 px-3">Mkt Rating</th>
-                      <th className="py-2.5 px-3 text-right">Final Overall</th>
+                      {candidateSagaEnabled && (
+                        <>
+                          <th className="py-2.5 px-3">Cand Rating</th>
+                          <th className="py-2.5 px-3">Mkt Rating</th>
+                          <th className="py-2.5 px-3 text-right">Final Overall</th>
+                        </>
+                      )}
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
                     {(!drillDownTse?.sessions || drillDownTse.sessions.length === 0) ? (
                       <tr>
-                        <td colSpan={9} className="py-8 text-center text-slate-500">
+                        <td colSpan={candidateSagaEnabled ? 9 : 6} className="py-8 text-center text-slate-500">
                           No candidate sessions recorded for this TE under current filter conditions.
                         </td>
                       </tr>
@@ -1825,7 +1837,7 @@ export default function ReportsPage() {
                                   by {s.externalCreator || s.recruiterName}
                                 </div>
                               )}
-                              {s.candidateFeedback?.comments && (
+                              {candidateSagaEnabled && s.candidateFeedback?.comments && (
                                 <div className="text-[10px] text-slate-600 italic bg-slate-50 px-1.5 py-0.5 rounded border border-slate-200 mt-1 max-w-xs">
                                   "{s.candidateFeedback.comments}"
                                 </div>
@@ -1844,29 +1856,33 @@ export default function ReportsPage() {
                                 {s.techSupportType}
                               </span>
                             </td>
-                            <td className="py-3 px-3 whitespace-nowrap">
-                              {cScore !== null ? (
-                                <div className="flex items-center gap-1 text-amber-500 font-semibold">
-                                  <Star size={11} className="fill-amber-400" />
-                                  <span>{cScore.toFixed(1)}</span>
-                                </div>
-                              ) : (
-                                <span className="text-slate-400 text-[10px]">Pending</span>
-                              )}
-                            </td>
-                            <td className="py-3 px-3 whitespace-nowrap">
-                              {mScore !== null ? (
-                                <div className="flex items-center gap-1 text-purple-600 font-semibold">
-                                  <Star size={11} className="fill-purple-500" />
-                                  <span>{mScore.toFixed(1)}</span>
-                                </div>
-                              ) : (
-                                <span className="text-slate-400 text-[10px]">Not Reviewed</span>
-                              )}
-                            </td>
-                            <td className="py-3 px-3 text-right whitespace-nowrap">
-                              <StarRating rating={ratingObj.score} size={12} showLabel={true} />
-                            </td>
+                            {candidateSagaEnabled && (
+                              <>
+                                <td className="py-3 px-3 whitespace-nowrap">
+                                  {cScore !== null ? (
+                                    <div className="flex items-center gap-1 text-amber-500 font-semibold">
+                                      <Star size={11} className="fill-amber-400" />
+                                      <span>{cScore.toFixed(1)}</span>
+                                    </div>
+                                  ) : (
+                                    <span className="text-slate-400 text-[10px]">Pending</span>
+                                  )}
+                                </td>
+                                <td className="py-3 px-3 whitespace-nowrap">
+                                  {mScore !== null ? (
+                                    <div className="flex items-center gap-1 text-purple-600 font-semibold">
+                                      <Star size={11} className="fill-purple-500" />
+                                      <span>{mScore.toFixed(1)}</span>
+                                    </div>
+                                  ) : (
+                                    <span className="text-slate-400 text-[10px]">Not Reviewed</span>
+                                  )}
+                                </td>
+                                <td className="py-3 px-3 text-right whitespace-nowrap">
+                                  <StarRating rating={ratingObj.score} size={12} showLabel={true} />
+                                </td>
+                              </>
+                            )}
                           </tr>
                         );
                       })

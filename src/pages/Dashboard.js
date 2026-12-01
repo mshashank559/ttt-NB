@@ -308,9 +308,9 @@ export default function Dashboard() {
           />
           <NeumorphicMetricCard
             testid="kpi-ext-completed"
-            label="Completed & Feedback"
+            label={candidateSagaEnabled ? "Completed & Feedback" : "Completed Tasks"}
             value={extTotals.completed}
-            subValue={`${feedbackCount} Submitted`}
+            subValue={candidateSagaEnabled ? `${feedbackCount} Submitted` : "Resolved"}
             percentage={extTotals.total > 0 ? Math.round((extTotals.completed / extTotals.total) * 100) : 0}
             ringColor="#10b981"
           />
@@ -428,7 +428,7 @@ export default function Dashboard() {
             stat2Label="Candidates Cleared"
             stat2Value={`${ivTotals.cleared} Qualified`}
           />
-          <div className="xl:col-span-2 grid grid-cols-2 sm:grid-cols-3 gap-4">
+          <div className={`xl:col-span-2 grid grid-cols-2 ${candidateSagaEnabled ? 'sm:grid-cols-3' : 'sm:grid-cols-2'} gap-4`}>
             <NeumorphicMetricCard
               testid="kpi-total-tasks"
               label="Total Operations"
@@ -464,24 +464,28 @@ export default function Dashboard() {
               percentage={allInterviews.length > 0 ? Math.round((ivTotals.cleared / allInterviews.length) * 100) : 0}
               ringColor="#10b981"
             />
-            <NeumorphicMetricCard
-              testid="kpi-csat"
-              label="Quality Score (CSAT)"
-              value={`${csatRating} ★`}
-              subValue="Candidate & TE"
-              percentage={Math.round((Number(csatRating) / 5) * 100)}
-              ringColor="#f59e0b"
-            />
-            <NeumorphicMetricCard
-              testid="kpi-escalations"
-              label="Critical Escalations"
-              value={openSlaCount}
-              subValue="Open 24h SLA Breaches"
-              trend={openSlaCount > 0 ? "down" : "up"}
-              delta={openSlaCount > 0 ? `${openSlaCount} open` : null}
-              percentage={openSlaCount > 0 ? Math.min(openSlaCount * 15, 100) : 0}
-              ringColor="#f43f5e"
-            />
+            {candidateSagaEnabled && (
+              <>
+                <NeumorphicMetricCard
+                  testid="kpi-csat"
+                  label="Quality Score (CSAT)"
+                  value={`${csatRating} ★`}
+                  subValue="Candidate & TE"
+                  percentage={Math.round((Number(csatRating) / 5) * 100)}
+                  ringColor="#f59e0b"
+                />
+                <NeumorphicMetricCard
+                  testid="kpi-escalations"
+                  label="Critical Escalations"
+                  value={openSlaCount}
+                  subValue="Open 24h SLA Breaches"
+                  trend={openSlaCount > 0 ? "down" : "up"}
+                  delta={openSlaCount > 0 ? `${openSlaCount} open` : null}
+                  percentage={openSlaCount > 0 ? Math.min(openSlaCount * 15, 100) : 0}
+                  ringColor="#f43f5e"
+                />
+              </>
+            )}
           </div>
         </div>
 
@@ -580,7 +584,7 @@ export default function Dashboard() {
             stat2Label="Candidates Cleared"
             stat2Value={`${ivTotals.cleared} Qualified`}
           />
-          <div className="xl:col-span-2 grid grid-cols-2 sm:grid-cols-3 gap-4">
+          <div className={`xl:col-span-2 grid grid-cols-2 ${candidateSagaEnabled ? 'sm:grid-cols-3' : 'sm:grid-cols-2'} gap-4`}>
             <NeumorphicMetricCard
               testid="kpi-today"
               label="Today's Schedule"
@@ -608,25 +612,29 @@ export default function Dashboard() {
               percentage={completionRate}
               ringColor="#10b981"
             />
-            <NeumorphicMetricCard
-              testid="kpi-feedback"
-              label="Feedback Pending"
-              value={ivTotals.feedbackPending}
-              subValue="Awaiting Review"
-              delta={ivTotals.feedbackPending > 0 ? `+${ivTotals.feedbackPending}` : null}
-              percentage={allInterviews.length > 0 ? Math.round((ivTotals.feedbackPending / allInterviews.length) * 100) : 0}
-              ringColor="#f59e0b"
-            />
-            <NeumorphicMetricCard
-              testid="kpi-sla-action"
-              label="SLA Action Desk"
-              value={openSlaCount}
-              subValue="Urgent Escalations"
-              trend={openSlaCount > 0 ? "down" : "up"}
-              delta={openSlaCount > 0 ? `${openSlaCount} open` : null}
-              percentage={openSlaCount > 0 ? Math.min(openSlaCount * 15, 100) : 0}
-              ringColor="#f43f5e"
-            />
+            {candidateSagaEnabled && (
+              <>
+                <NeumorphicMetricCard
+                  testid="kpi-feedback"
+                  label="Feedback Pending"
+                  value={ivTotals.feedbackPending}
+                  subValue="Awaiting Review"
+                  delta={ivTotals.feedbackPending > 0 ? `+${ivTotals.feedbackPending}` : null}
+                  percentage={allInterviews.length > 0 ? Math.round((ivTotals.feedbackPending / allInterviews.length) * 100) : 0}
+                  ringColor="#f59e0b"
+                />
+                <NeumorphicMetricCard
+                  testid="kpi-sla-action"
+                  label="SLA Action Desk"
+                  value={openSlaCount}
+                  subValue="Urgent Escalations"
+                  trend={openSlaCount > 0 ? "down" : "up"}
+                  delta={openSlaCount > 0 ? `${openSlaCount} open` : null}
+                  percentage={openSlaCount > 0 ? Math.min(openSlaCount * 15, 100) : 0}
+                  ringColor="#f43f5e"
+                />
+              </>
+            )}
             <NeumorphicMetricCard
               testid="kpi-team"
               label="Team Members"
@@ -828,19 +836,21 @@ export default function Dashboard() {
             stat2Label="Candidates Cleared"
             stat2Value={`${ivTotals.cleared} Qualified`}
           />
-          <div className="xl:col-span-2 grid grid-cols-2 sm:grid-cols-4 gap-4">
+          <div className={`xl:col-span-2 grid grid-cols-2 ${candidateSagaEnabled ? 'sm:grid-cols-4' : 'sm:grid-cols-3'} gap-4`}>
             <NeumorphicMetricCard testid="kpi-team" label="My Team" value={myTeam.length} subValue="TE Engineers" percentage={myTeam.length > 0 ? 100 : 0} ringColor="#1416c1" />
             <NeumorphicMetricCard testid="kpi-active" label="Active Tasks" value={totals.inProgress + totals.pending} subValue="In Flight" percentage={totals.total > 0 ? Math.round(((totals.inProgress + totals.pending) / totals.total) * 100) : 0} ringColor="#3b82f6" />
             <NeumorphicMetricCard testid="kpi-done-today" label="Done Today" value={totals.completed} subValue="Resolved" percentage={completionRate} ringColor="#10b981" />
-            <NeumorphicMetricCard
-              testid="kpi-sla-open"
-              label="SLA Escalations"
-              value={slaTickets.filter(t => t.status !== 'Resolved').length}
-              subValue="Low-Rating Cases"
-              trend={slaTickets.filter(t => t.status !== 'Resolved').length > 0 ? "down" : "up"}
-              percentage={slaTickets.length > 0 ? Math.round((slaTickets.filter(t => t.status !== 'Resolved').length / slaTickets.length) * 100) : 0}
-              ringColor="#f43f5e"
-            />
+            {candidateSagaEnabled && (
+              <NeumorphicMetricCard
+                testid="kpi-sla-open"
+                label="SLA Escalations"
+                value={slaTickets.filter(t => t.status !== 'Resolved').length}
+                subValue="Low-Rating Cases"
+                trend={slaTickets.filter(t => t.status !== 'Resolved').length > 0 ? "down" : "up"}
+                percentage={slaTickets.length > 0 ? Math.round((slaTickets.filter(t => t.status !== 'Resolved').length / slaTickets.length) * 100) : 0}
+                ringColor="#f43f5e"
+              />
+            )}
           </div>
         </div>
 
@@ -917,6 +927,7 @@ export default function Dashboard() {
         </SectionCard>
 
         {/* Milestone 6: Automated SLA Escalation Tickets (Rating <= 3 Stars) */}
+        {candidateSagaEnabled && (
         <SectionCard
           title="SLA Escalation Tickets (Candidate Feedback ≤ 3 Stars)"
           subtitle="Auto-escalated quality tickets requiring TM follow-up and resolution"
@@ -1022,6 +1033,7 @@ export default function Dashboard() {
             </div>
           )}
         </SectionCard>
+        )}
 
         {/* Milestone 4 & 7: Candidate Historical Assignment & Smart Recommendation Quick-Lookup */}
         <SectionCard
@@ -1376,15 +1388,17 @@ export default function Dashboard() {
             stat2Label="Candidates Cleared"
             stat2Value={`${ivTotals.cleared} Qualified`}
           />
-          <div className="xl:col-span-2 grid grid-cols-2 sm:grid-cols-5 gap-3">
-            <NeumorphicMetricCard
-              testid="kpi-rating"
-              label="Avg Star Rating"
-              value={`⭐ ${tseAvgRating}`}
-              subValue={`${myFeedbacks.length} Reviews`}
-              percentage={Math.round((Number(tseAvgRating) / 5) * 100)}
-              ringColor="#f59e0b"
-            />
+          <div className={`xl:col-span-2 grid grid-cols-2 ${candidateSagaEnabled ? 'sm:grid-cols-5' : 'sm:grid-cols-4'} gap-3`}>
+            {candidateSagaEnabled && (
+              <NeumorphicMetricCard
+                testid="kpi-rating"
+                label="Avg Star Rating"
+                value={`⭐ ${tseAvgRating}`}
+                subValue={`${myFeedbacks.length} Reviews`}
+                percentage={Math.round((Number(tseAvgRating) / 5) * 100)}
+                ringColor="#f59e0b"
+              />
+            )}
             <NeumorphicMetricCard testid="kpi-assigned" label="Assigned" value={myStats.assigned} subValue="Total Tickets" percentage={myStats.assigned > 0 ? 100 : 0} ringColor="#1416c1" />
             <NeumorphicMetricCard testid="kpi-inprog" label="In Progress" value={myStats.inProgress} subValue="Underway" percentage={myStats.assigned > 0 ? Math.round((myStats.inProgress / myStats.assigned) * 100) : 0} ringColor="#3b82f6" />
             <NeumorphicMetricCard testid="kpi-pending" label="Pending" value={myStats.pending} subValue="Queued" percentage={myStats.assigned > 0 ? Math.round((myStats.pending / myStats.assigned) * 100) : 0} ringColor="#f59e0b" />
@@ -1567,7 +1581,7 @@ export default function Dashboard() {
         </div>
 
         {/* TL Team Real-Time Interview & Outcome KPIs */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+        <div className={`grid grid-cols-2 ${candidateSagaEnabled ? 'sm:grid-cols-4' : 'sm:grid-cols-2'} gap-4`}>
           <NeumorphicMetricCard
             testid="kpi-tl-interviews"
             label="Team Interviews"
@@ -1576,22 +1590,26 @@ export default function Dashboard() {
             percentage={100}
             ringColor="#8b5cf6"
           />
-          <NeumorphicMetricCard
-            testid="kpi-tl-fb-received"
-            label="Feedback Received"
-            value={teamFeedbackReceived}
-            subValue="Evaluated"
-            percentage={teamInterviews.length > 0 ? Math.round((teamFeedbackReceived / teamInterviews.length) * 100) : 0}
-            ringColor="#10b981"
-          />
-          <NeumorphicMetricCard
-            testid="kpi-tl-fb-pending"
-            label="Feedback Pending"
-            value={teamFeedbackPending}
-            subValue="Action Pending"
-            percentage={teamInterviews.length > 0 ? Math.round((teamFeedbackPending / teamInterviews.length) * 100) : 0}
-            ringColor="#f59e0b"
-          />
+          {candidateSagaEnabled && (
+            <>
+              <NeumorphicMetricCard
+                testid="kpi-tl-fb-received"
+                label="Feedback Received"
+                value={teamFeedbackReceived}
+                subValue="Evaluated"
+                percentage={teamInterviews.length > 0 ? Math.round((teamFeedbackReceived / teamInterviews.length) * 100) : 0}
+                ringColor="#10b981"
+              />
+              <NeumorphicMetricCard
+                testid="kpi-tl-fb-pending"
+                label="Feedback Pending"
+                value={teamFeedbackPending}
+                subValue="Action Pending"
+                percentage={teamInterviews.length > 0 ? Math.round((teamFeedbackPending / teamInterviews.length) * 100) : 0}
+                ringColor="#f59e0b"
+              />
+            </>
+          )}
           <NeumorphicMetricCard
             testid="kpi-tl-selected"
             label="Candidates Selected"
@@ -1787,11 +1805,11 @@ export default function Dashboard() {
       <div className="space-y-6">
         <PageHeader
           title={`${currentUser?.name || 'Senior Recruiter'} Dashboard`}
-          subtitle={`${teamLabel} · Candidate Feedback & Coordination`}
+          subtitle={candidateSagaEnabled ? `${teamLabel} · Candidate Feedback & Coordination` : `${teamLabel} · Operations & Coordination`}
         />
 
         {/* SR Workflow KPIs */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+        <div className={`grid grid-cols-2 ${candidateSagaEnabled ? 'sm:grid-cols-4' : 'sm:grid-cols-3'} gap-4`}>
           <NeumorphicMetricCard
             testid="kpi-sr-total"
             label="My Assigned Tasks"
@@ -1800,14 +1818,16 @@ export default function Dashboard() {
             percentage={100}
             ringColor="#1416c1"
           />
-          <NeumorphicMetricCard
-            testid="kpi-sr-feedback-ready"
-            label="Feedback Link Ready"
-            value={feedbackReadyTasks.length}
-            subValue="Action Required"
-            percentage={finalSrTasks.length > 0 ? Math.round((feedbackReadyTasks.length / finalSrTasks.length) * 100) : 0}
-            ringColor="#10b981"
-          />
+          {candidateSagaEnabled && (
+            <NeumorphicMetricCard
+              testid="kpi-sr-feedback-ready"
+              label="Feedback Link Ready"
+              value={feedbackReadyTasks.length}
+              subValue="Action Required"
+              percentage={finalSrTasks.length > 0 ? Math.round((feedbackReadyTasks.length / finalSrTasks.length) * 100) : 0}
+              ringColor="#10b981"
+            />
+          )}
           <NeumorphicMetricCard
             testid="kpi-sr-in-progress"
             label="With TE"
@@ -1889,7 +1909,7 @@ export default function Dashboard() {
         )}
 
         {/* Tasks in progress with TE */}
-        <SectionCard title="Active Tasks (Awaiting TE Completion)" subtitle="Feedback link generation is locked until TE finishes the task">
+        <SectionCard title="Active Tasks (Awaiting TE Completion)" subtitle={candidateSagaEnabled ? "Feedback link generation is locked until TE finishes the task" : "Tasks currently assigned to TE engineers"}>
           {inProgressTasks.length === 0 ? (
             <div className="p-6 text-center text-xs text-slate-400">
               No tasks currently in-progress with TE.

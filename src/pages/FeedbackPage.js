@@ -1,4 +1,5 @@
 import React, { useMemo, useState, useEffect, useRef } from 'react';
+import { Navigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   Star, Search, Calendar as CalIcon, Building2, UserRound, Briefcase,
@@ -531,6 +532,10 @@ export default function FeedbackPage() {
   };
 
   const isMarketingEvaluator = currentRole === 'marketing_tl' || currentRole === 'marketing_sr';
+
+  if (!candidateSagaEnabled) {
+    return <Navigate to="/dashboard" replace />;
+  }
 
   return (
     <div className="space-y-6">
