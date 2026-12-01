@@ -39,7 +39,7 @@ export default function Analytics() {
     return true;
   }), [tasks, filters, cutoffDate]);
 
-  // Filtered interviews matching range, TSE, and TSM
+  // Filtered interviews matching range, TE, and TM
   const filteredInterviews = useMemo(() => {
     return (visibleInterviews || []).filter(iv => {
       if (cutoffDate) {
@@ -202,16 +202,16 @@ export default function Analytics() {
             </SelectContent>
           </Select>
           <Select value={filters.tse} onValueChange={v => setFilters({...filters, tse: v})}>
-            <SelectTrigger data-testid="an-tse" className="bg-white border-slate-300 text-slate-900"><SelectValue placeholder="TSE" /></SelectTrigger>
+            <SelectTrigger data-testid="an-tse" className="bg-white border-slate-300 text-slate-900"><SelectValue placeholder="TE" /></SelectTrigger>
             <SelectContent className="bg-white border-slate-200 text-slate-900">
-              <SelectItem value="all">All TSEs</SelectItem>
+              <SelectItem value="all">All TEs</SelectItem>
               {tses.map(u => <SelectItem key={u.id} value={u.id}>{u.name}</SelectItem>)}
             </SelectContent>
           </Select>
           <Select value={filters.tsm} onValueChange={v => setFilters({...filters, tsm: v})}>
-            <SelectTrigger data-testid="an-tsm" className="bg-white border-slate-300 text-slate-900"><SelectValue placeholder="TSM" /></SelectTrigger>
+            <SelectTrigger data-testid="an-tsm" className="bg-white border-slate-300 text-slate-900"><SelectValue placeholder="TM" /></SelectTrigger>
             <SelectContent className="bg-white border-slate-200 text-slate-900">
-              <SelectItem value="all">All TSMs</SelectItem>
+              <SelectItem value="all">All TMs</SelectItem>
               {tsms.map(u => <SelectItem key={u.id} value={u.id}>{u.name}</SelectItem>)}
             </SelectContent>
           </Select>
@@ -303,14 +303,14 @@ export default function Analytics() {
 
       {/* TSE-WISE PERFORMANCE BASED ON OUTCOMES RECEIVED */}
       <SectionCard
-        title="TSE Performance (Outcomes, Selection & Feedback Backlog)"
-        subtitle="Individual TSE outcome metrics: Selection rate, Rejection rate, and pending feedback count."
+        title="TE Performance (Outcomes, Selection & Feedback Backlog)"
+        subtitle="Individual TE outcome metrics: Selection rate, Rejection rate, and pending feedback count."
       >
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
             <thead>
               <tr className="text-left text-xs text-slate-600 uppercase tracking-wider border-b border-slate-200 font-semibold">
-                <th className="py-2.5">TSE Name</th>
+                <th className="py-2.5">TE Name</th>
                 <th>Total Assigned</th>
                 <th>Outcomes Received</th>
                 <th>Selected</th>
@@ -323,7 +323,7 @@ export default function Analytics() {
             <tbody className="divide-y divide-slate-100">
               {tsePerformance.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="py-8 text-center text-xs text-slate-400 italic">No TSE records matching the filter.</td>
+                  <td colSpan={8} className="py-8 text-center text-xs text-slate-400 italic">No TE records matching the filter.</td>
                 </tr>
               ) : tsePerformance.map(tse => (
                 <tr key={tse.id} className="hover:bg-slate-50 transition-colors">
@@ -405,12 +405,12 @@ export default function Analytics() {
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <SectionCard className="lg:col-span-2" title="Productivity by TSE">
+        <SectionCard className="lg:col-span-2" title="Productivity by TE">
           {!hasTseProductivity ? (
             <div className="h-72 flex flex-col items-center justify-center text-center p-6 bg-slate-50/50 dark:bg-white/[0.02] rounded-2xl border border-dashed border-slate-200 dark:border-white/10">
               <BarChart3 className="w-10 h-10 text-slate-300 dark:text-slate-600 mb-2" />
-              <p className="text-sm font-semibold text-slate-700 dark:text-slate-300">No TSE productivity data yet</p>
-              <p className="text-xs text-slate-400 mt-0.5">TSE output volume will show once tickets are assigned</p>
+              <p className="text-sm font-semibold text-slate-700 dark:text-slate-300">No TE productivity data yet</p>
+              <p className="text-xs text-slate-400 mt-0.5">TE output volume will show once tickets are assigned</p>
             </div>
           ) : (
             <div className="h-72">

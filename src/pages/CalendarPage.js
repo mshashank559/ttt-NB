@@ -60,7 +60,7 @@ function formatDateString(isoString) {
 }
 
 export default function CalendarPage() {
-  const { events, tasks, interviews, feedbacks, users, currentRole } = useApp();
+  const { events, tasks, interviews, feedbacks, users, currentRole, candidateSagaEnabled } = useApp();
   const [view, setView] = useState('month');
   const [cursor, setCursor] = useState(new Date());
   const [teamFilter, setTeamFilter] = useState('all');
@@ -362,7 +362,7 @@ export default function CalendarPage() {
         subtitle="Tasks, candidate interviews, sessions, and client assessments in one unified view." 
         actions={
           <div className="flex items-center gap-2 flex-wrap">
-            {/* Marketing TL / Team Filter for Upper Management, Management, TSM, and other roles */}
+            {/* Marketing TL / Team Filter for Upper Management, Management, TM, and other roles */}
             {currentRole !== 'tse' && (
               <Select value={teamFilter} onValueChange={setTeamFilter}>
                 <SelectTrigger data-testid="cal-filter-team" className="w-56 bg-white border-slate-300 text-slate-900 h-9 font-semibold text-xs shadow-xs">
@@ -485,7 +485,7 @@ export default function CalendarPage() {
                       {evs.slice(0, 3).map(e => (
                         <div
                           key={e.id}
-                          title={e.candidateFeedbackComment ? `Candidate Feedback: "${e.candidateFeedbackComment}"` : e.title}
+                          title={candidateSagaEnabled && e.candidateFeedbackComment ? `Candidate Feedback: "${e.candidateFeedbackComment}"` : e.title}
                           className={`w-full text-left rounded-md px-1.5 py-0.5 border text-[10px] leading-tight transition-colors ${typeColor[e.type] || 'bg-slate-100 text-slate-700 border-slate-200'}`}
                         >
                           {e.candidateName ? (
@@ -706,7 +706,7 @@ export default function CalendarPage() {
                     </div>
                   </div>
 
-                  {/* Core Details Grid: Company, TSE, Time */}
+                  {/* Core Details Grid: Company, TE, Time */}
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1">
                     {/* Company Box */}
                     <div className="flex items-center gap-2 bg-white p-2.5 rounded-lg border border-slate-200 shadow-sm">
@@ -721,13 +721,13 @@ export default function CalendarPage() {
                       </div>
                     </div>
 
-                    {/* Assigned TSE */}
+                    {/* Assigned TE */}
                     <div className="flex items-center gap-2 bg-white p-2.5 rounded-lg border border-slate-200 shadow-sm">
                       <div className="h-7 w-7 rounded-md bg-purple-50 border border-purple-200 flex items-center justify-center text-purple-700 shrink-0">
                         <UserRound size={14} />
                       </div>
                       <div className="min-w-0">
-                        <div className="text-[10px] uppercase font-semibold text-slate-500 tracking-wider">Assigned TSE</div>
+                        <div className="text-[10px] uppercase font-semibold text-slate-500 tracking-wider">Assigned TE</div>
                         <div className="text-xs font-bold text-slate-900 truncate">
                           {act.techPerson || 'Unassigned'}
                         </div>
@@ -766,7 +766,7 @@ export default function CalendarPage() {
                   )}
 
                   {/* Candidate Feedback live display */}
-                  {act.candidateFeedbackComment && (
+                  {candidateSagaEnabled && act.candidateFeedbackComment && (
                     <div className="flex items-start gap-2.5 p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-950 text-xs">
                       <MessageSquare size={15} className="shrink-0 mt-0.5 text-emerald-600" />
                       <div className="space-y-0.5">

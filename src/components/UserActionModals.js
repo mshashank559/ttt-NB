@@ -239,12 +239,20 @@ export function EditUserModal({ user, open, onOpenChange }) {
       dept,
       role,
       avatar,
+      previousEmail: user.email || '',
+      previousId: user.id || user._id || '',
     };
 
     try {
-      await updateUser(user.id || user._id, updatedData);
+      const result = await updateUser(user.id || user._id || user.email, updatedData);
+      if (result && result.ok === false) {
+        setIsSubmitting(false);
+        return;
+      }
     } catch (err) {
       console.error('Error updating user:', err);
+      setIsSubmitting(false);
+      return;
     }
 
     setIsSubmitting(false);

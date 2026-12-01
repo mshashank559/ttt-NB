@@ -163,7 +163,7 @@ const sessionTypeBadge = {
 };
 
 export default function ReportsPage() {
-  const { feedbacks, tasks, users, currentRole } = useApp();
+  const { feedbacks, tasks, users, currentRole, candidateSagaEnabled } = useApp();
   const canViewRealName = ['upper_management', 'management'].includes(currentRole);
 
   // Search & Filters State
@@ -209,7 +209,7 @@ export default function ReportsPage() {
       taskIdsSeen.add(String(t.id));
       const fb = feedbackByTaskId.get(String(t.id));
 
-      // Resolve assigned TSE accurately from task & users across all TSEs
+      // Resolve assigned TE accurately from task & users across all TEs
       const assignedUserId = t.assigneeId;
       const assignedUser = (users || []).find(u =>
         u.id === assignedUserId ||
@@ -230,7 +230,7 @@ export default function ReportsPage() {
         (t.techPersonId && item.id === t.techPersonId)
       );
 
-      // 2. Only if task has no assigned TSE, fallback to feedback (if fb is genuinely assigned)
+      // 2. Only if task has no assigned TE, fallback to feedback (if fb is genuinely assigned)
       if (!matchingTse && fb && fb.techSupport && fb.techSupport !== 'Code Name Unassigned' && fb.techSupport !== 'Unassigned') {
         matchingTse = TECH_SUPPORT_TEAM.find(item =>
           item.id === fb.techSupportId ||
@@ -373,7 +373,7 @@ export default function ReportsPage() {
         }
       }
 
-      // 3. TSE Filter
+      // 3. TE Filter
       if (selectedTseFilter !== 'all') {
         const matchesTse =
           item.techSupport === selectedTseFilter ||
@@ -453,7 +453,7 @@ export default function ReportsPage() {
       });
     });
 
-    // Populate with filtered sessions across all TSEs
+    // Populate with filtered sessions across all TEs
     filteredSessions.forEach(session => {
       let targetTse = null;
 
@@ -520,7 +520,7 @@ export default function ReportsPage() {
       }
     });
 
-    // Compute final aggregated metrics per TSE
+    // Compute final aggregated metrics per TE
     let result = Array.from(tseMap.values()).map(tse => {
       const candidateAvg = tse.candidateRatings.length > 0
         ? tse.candidateRatings.reduce((a, b) => a + b, 0) / tse.candidateRatings.length
@@ -549,7 +549,7 @@ export default function ReportsPage() {
       };
     });
 
-    // If specific TSE selected in filter dropdown, restrict result to that TSE
+    // If specific TE selected in filter dropdown, restrict result to that TE
     if (selectedTseFilter !== 'all') {
       result = result.filter(t =>
         t.name === selectedTseFilter ||
@@ -566,7 +566,7 @@ export default function ReportsPage() {
     return result;
   }, [filteredSessions, selectedTseFilter, perfFilter]);
 
-  // Sorted TSE Table Data
+  // Sorted TE Table Data
   const sortedTseList = useMemo(() => {
     return [...tseAnalytics].sort((a, b) => {
       let comparison = 0;
@@ -599,7 +599,7 @@ export default function ReportsPage() {
     return sortedTseList.slice(start, start + pageSize);
   }, [sortedTseList, currentPage, pageSize]);
 
-  // Card 1: Top 3 Performing TSEs (Dynamically Ranked)
+  // Card 1: Top 3 Performing TEs (Dynamically Ranked)
   const topPerformers = useMemo(() => {
     return [...tseAnalytics]
       .filter(t => t.overallRating !== null && t.combinedScores.length > 0)
@@ -625,7 +625,7 @@ export default function ReportsPage() {
       .sort((a, b) => b.count - a.count);
   }, [filteredSessions]);
 
-  // Card 3: Low Performing TSEs (Rating < 3.5 or lowest relative, excluding unrated)
+  // Card 3: Low Performing TEs (Rating < 3.5 or lowest relative, excluding unrated)
   const lowPerformers = useMemo(() => {
     return [...tseAnalytics]
       .filter(t => t.overallRating !== null && t.overallRating < 3.5 && t.combinedScores.length > 0)
@@ -690,7 +690,7 @@ export default function ReportsPage() {
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(10);
       doc.setTextColor(224, 231, 255);
-      doc.text('TSE PERFORMANCE & FEEDBACK INTELLIGENCE REPORT', 14, 25);
+      doc.text('TE PERFORMANCE & FEEDBACK INTELLIGENCE REPORT', 14, 25);
 
       doc.setFontSize(8);
       doc.setTextColor(199, 210, 254);
@@ -736,11 +736,11 @@ export default function ReportsPage() {
 
       yPos += 30;
 
-      // Section: Top 3 TSEs
+      // Section: Top 3 TEs
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(12);
       doc.setTextColor(15, 23, 42);
-      doc.text('Top Performing TSEs (Rank 1 - 3)', 14, yPos);
+      doc.text('Top Performing TEs (Rank 1 - 3)', 14, yPos);
 
       // Top 3 Table (Pass _rating object to draw vector stars without overlapping text behind)
       const topTseRows = topPerformers.map((t, idx) => [
@@ -755,8 +755,8 @@ export default function ReportsPage() {
 
       autoTable(doc, {
         startY: yPos + 4,
-        head: [['Rank', 'TSE Name & ID', 'Candidates', 'Cand Avg', 'Mkt Avg', 'Overall Rating', 'Tier']],
-        body: topTseRows.length > 0 ? topTseRows : [['-', 'No evaluated TSEs in current filter', '-', '-', '-', '-', '-']],
+        head: [['Rank', 'TE Name & ID', 'Candidates', 'Cand Avg', 'Mkt Avg', 'Overall Rating', 'Tier']],
+        body: topTseRows.length > 0 ? topTseRows : [['-', 'No evaluated TEs in current filter', '-', '-', '-', '-', '-']],
         theme: 'striped',
         headStyles: { fillColor: [20, 35, 195], textColor: [255, 255, 255], fontSize: 8, fontStyle: 'bold' },
         bodyStyles: { fontSize: 7.5, textColor: [30, 41, 59] },
@@ -797,7 +797,7 @@ export default function ReportsPage() {
         styles: { cellPadding: 2 },
       });
 
-      // PAGE 2: FULL TSE PERFORMANCE TABLE
+      // PAGE 2: FULL TE PERFORMANCE TABLE
       doc.addPage();
 
       // NetBounce Royal Blue Page Header
@@ -806,7 +806,7 @@ export default function ReportsPage() {
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(12);
       doc.setTextColor(255, 255, 255);
-      doc.text('TSE PERFORMANCE OVERVIEW — COMPLETE ROSTER', 14, 13);
+      doc.text('TE PERFORMANCE OVERVIEW — COMPLETE ROSTER', 14, 13);
 
       const fullTseTableRows = sortedTseList.map(t => [
         t.id,
@@ -821,7 +821,7 @@ export default function ReportsPage() {
 
       autoTable(doc, {
         startY: 28,
-        head: [['TSE ID', 'TSE Name', 'Email', 'Candidates', 'Cand Avg', 'Mkt Avg', 'Overall Rating', 'Performance']],
+        head: [['TE ID', 'TE Name', 'Email', 'Candidates', 'Cand Avg', 'Mkt Avg', 'Overall Rating', 'Performance']],
         body: fullTseTableRows,
         theme: 'grid',
         headStyles: { fillColor: [20, 35, 195], textColor: [255, 255, 255], fontSize: 8, fontStyle: 'bold' },
@@ -840,7 +840,7 @@ export default function ReportsPage() {
         },
       });
 
-      // PAGE 3+: CANDIDATE SESSIONS DRILL-DOWN (FOR EACH TSE)
+      // PAGE 3+: CANDIDATE SESSIONS DRILL-DOWN (FOR EACH TE)
       doc.addPage();
       doc.setFillColor(20, 35, 195);
       doc.rect(0, 0, pageWidth, 20, 'F');
@@ -858,7 +858,7 @@ export default function ReportsPage() {
           drillY = 20;
         }
 
-        // TSE Section Header
+        // TE Section Header
         doc.setFillColor(241, 245, 249);
         doc.roundedRect(14, drillY, pageWidth - 28, 9, 1.5, 1.5, 'F');
         doc.setFont('helvetica', 'bold');
@@ -940,21 +940,21 @@ export default function ReportsPage() {
       // SHEET 1: EXECUTIVE SUMMARY
       const sheet1Data = [
         ['NETBOUNCE — TECH TEAM TRACKER'],
-        ['TSE PERFORMANCE & FEEDBACK INTELLIGENCE REPORT'],
+        ['TE PERFORMANCE & FEEDBACK INTELLIGENCE REPORT'],
         ['Generated Date:', nowStr],
         ['Applied Filter Scope:', hasActiveFilters ? 'Custom Active Filters Applied' : 'All Recorded Data'],
         [],
         ['EXECUTIVE KPI METRICS'],
         ['Metric', 'Value'],
-        ['Total TSEs Monitored', tseAnalytics.length],
+        ['Total TEs Monitored', tseAnalytics.length],
         ['Total Candidates Handled', filteredSessions.length],
-        ['Top Ranked TSE', topPerformers[0]?.name ? `${topPerformers[0].name} (${topPerformers[0].starsFormatted})` : 'N/A'],
+        ['Top Ranked TE', topPerformers[0]?.name ? `${topPerformers[0].name} (${topPerformers[0].starsFormatted})` : 'N/A'],
         ['Primary Technology Demanded', technologyStats[0]?.tech ? `${technologyStats[0].tech} (${technologyStats[0].count} sessions)` : 'N/A'],
-        ['TSEs Requiring Attention (< 3.5 Rating)', lowPerformers.length],
-        ['TSEs with Insufficient Feedback', unratedCount],
+        ['TEs Requiring Attention (< 3.5 Rating)', lowPerformers.length],
+        ['TEs with Insufficient Feedback', unratedCount],
         [],
         ['TOP 3 PERFORMING TSES'],
-        ['Rank', 'TSE Name', 'TSE ID', 'Candidates Handled', 'Overall Rating', 'Overall Rating Stars', 'Performance Tier'],
+        ['Rank', 'TE Name', 'TE ID', 'Candidates Handled', 'Overall Rating', 'Overall Rating Stars', 'Performance Tier'],
         ...topPerformers.map((t, idx) => [
           idx + 1,
           t.name,
@@ -977,10 +977,10 @@ export default function ReportsPage() {
       sheet1['!cols'] = [{ wch: 30 }, { wch: 35 }, { wch: 20 }, { wch: 20 }, { wch: 20 }, { wch: 25 }, { wch: 20 }];
       XLSX.utils.book_append_sheet(workbook, sheet1, 'Executive Summary');
 
-      // SHEET 2: TSE PERFORMANCE (Full Roster)
+      // SHEET 2: TE PERFORMANCE (Full Roster)
       const sheet2Headers = [
-        'TSE ID',
-        'TSE Name',
+        'TE ID',
+        'TE Name',
         'Official Employee Name',
         'Company Email',
         'Candidates Handled',
@@ -1010,14 +1010,14 @@ export default function ReportsPage() {
         { wch: 20 }, { wch: 22 }, { wch: 22 }, { wch: 24 },
         { wch: 24 }, { wch: 20 }
       ];
-      XLSX.utils.book_append_sheet(workbook, sheet2, 'TSE Performance');
+      XLSX.utils.book_append_sheet(workbook, sheet2, 'TE Performance');
 
       // SHEET 3: CANDIDATE DETAILS (Line-item session audit)
       const sheet3Headers = [
         'Date',
-        'TSE ID',
-        'TSE Name',
-        'TSE Email',
+        'TE ID',
+        'TE Name',
+        'TE Email',
         'Candidate Name',
         'Candidate Email',
         'Recruiter Name',
@@ -1045,7 +1045,7 @@ export default function ReportsPage() {
         return [
           s.date,
           s.techSupportId || '—',
-          roleIsMarketing(currentRole) ? (s.techSupportId || 'TSE-ID') : s.techSupport,
+          roleIsMarketing(currentRole) ? (s.techSupportId || 'TE-ID') : s.techSupport,
           canViewRealName ? (s.techSupportEmail || '—') : '—',
           s.candidateName,
           s.candidateEmail || '—',
@@ -1089,7 +1089,7 @@ export default function ReportsPage() {
       {/* Header with Title and Export Actions */}
       <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
         <PageHeader
-          title="TSE Performance & Feedback Intelligence Report"
+          title="TE Performance & Feedback Intelligence Report"
           subtitle="Enterprise analytics on technical support quality, candidate ratings, technology distribution, and drill-downs."
         />
 
@@ -1148,7 +1148,7 @@ export default function ReportsPage() {
                   <Trophy size={18} />
                 </div>
                 <div>
-                  <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wider">Top Performing TSEs</h3>
+                  <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wider">Top Performing TEs</h3>
                   <p className="text-[10px] text-slate-500">Dynamically ranked by feedback</p>
                 </div>
               </div>
@@ -1160,7 +1160,7 @@ export default function ReportsPage() {
             <div className="space-y-2 mt-2">
               {topPerformers.length === 0 ? (
                 <div className="py-6 text-center text-xs text-slate-500">
-                  No evaluated TSEs in current filter.
+                  No evaluated TEs in current filter.
                 </div>
               ) : (
                 topPerformers.map((tse, idx) => {
@@ -1280,7 +1280,7 @@ export default function ReportsPage() {
                   <AlertTriangle size={18} />
                 </div>
                 <div>
-                  <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wider">Low Performing TSEs</h3>
+                  <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wider">Low Performing TEs</h3>
                   <p className="text-[10px] text-slate-500">Threshold: Rating &lt; 3.5 Stars</p>
                 </div>
               </div>
@@ -1293,9 +1293,9 @@ export default function ReportsPage() {
               {lowPerformers.length === 0 ? (
                 <div className="py-5 px-3 rounded-xl bg-emerald-50 border border-emerald-200 text-center space-y-1">
                   <CheckCircle2 size={20} className="text-emerald-600 mx-auto" />
-                  <div className="text-xs font-bold text-emerald-800">All TSEs Meeting Standards</div>
+                  <div className="text-xs font-bold text-emerald-800">All TEs Meeting Standards</div>
                   <p className="text-[10px] text-emerald-600">
-                    No active TSE has overall rating below 3.5 stars in the selected scope.
+                    No active TE has overall rating below 3.5 stars in the selected scope.
                   </p>
                 </div>
               ) : (
@@ -1333,7 +1333,7 @@ export default function ReportsPage() {
             </div>
           </div>
           <div className="pt-3 mt-3 border-t border-slate-100 text-[10px] text-slate-500 flex items-center justify-between">
-            <span>Insufficient Feedback: <strong className="text-slate-800">{unratedCount} TSEs</strong></span>
+            <span>Insufficient Feedback: <strong className="text-slate-800">{unratedCount} TEs</strong></span>
             <span className="text-slate-400">(Not counted as low)</span>
           </div>
         </div>
@@ -1349,7 +1349,7 @@ export default function ReportsPage() {
             <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
             <input
               type="text"
-              placeholder="Search TSE name, ID, email, candidate, company, or job role..."
+              placeholder="Search TE name, ID, email, candidate, company, or job role..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               className="w-full bg-slate-50 border border-slate-300 rounded-xl pl-10 pr-9 py-2.5 text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:border-blue-600 focus:bg-white transition-colors"
@@ -1390,13 +1390,13 @@ export default function ReportsPage() {
 
         {/* Granular Filters Dropdowns */}
         <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-7 gap-2 pt-2 border-t border-slate-100">
-          {/* TSE Filter */}
+          {/* TE Filter */}
           <select
             value={selectedTseFilter}
             onChange={(e) => setSelectedTseFilter(e.target.value)}
             className="bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs text-slate-800 focus:outline-none focus:border-blue-600"
           >
-            <option value="all">All TSEs</option>
+            <option value="all">All TEs</option>
             {TECH_SUPPORT_TEAM.map(t => (
               <option key={t.id} value={t.supportName}>{t.supportName} ({t.id})</option>
             ))}
@@ -1455,16 +1455,18 @@ export default function ReportsPage() {
             <option value="Insufficient Feedback">Insufficient Feedback</option>
           </select>
 
-          {/* Feedback Status */}
-          <select
-            value={feedbackStatusFilter}
-            onChange={(e) => setFeedbackStatusFilter(e.target.value)}
-            className="bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs text-slate-800 focus:outline-none focus:border-blue-600"
-          >
-            <option value="all">Candidate Feedback</option>
-            <option value="submitted">Candidate Submitted ✓</option>
-            <option value="pending">Candidate Pending ⏳</option>
-          </select>
+          {/* Feedback Status (Mirage controlled) */}
+          {candidateSagaEnabled && (
+            <select
+              value={feedbackStatusFilter}
+              onChange={(e) => setFeedbackStatusFilter(e.target.value)}
+              className="bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs text-slate-800 focus:outline-none focus:border-blue-600"
+            >
+              <option value="all">Candidate Feedback</option>
+              <option value="submitted">Candidate Submitted ✓</option>
+              <option value="pending">Candidate Pending ⏳</option>
+            </select>
+          )}
 
           {/* Marketing Review Status */}
           <select
@@ -1495,7 +1497,7 @@ export default function ReportsPage() {
         {hasActiveFilters && (
           <div className="flex items-center justify-between pt-2 text-xs text-slate-600 border-t border-slate-100">
             <span>
-              Filters active • Showing <strong className="text-blue-700">{filteredSessions.length}</strong> matching candidate sessions across <strong className="text-slate-900">{sortedTseList.length}</strong> TSEs
+              Filters active • Showing <strong className="text-blue-700">{filteredSessions.length}</strong> matching candidate sessions across <strong className="text-slate-900">{sortedTseList.length}</strong> TEs
             </span>
             <button
               onClick={resetFilters}
@@ -1509,10 +1511,10 @@ export default function ReportsPage() {
       </div>
 
       {/* ========================================================================= */}
-      {/* MAIN REPORT SECTION — TSE PERFORMANCE OVERVIEW TABLE */}
+      {/* MAIN REPORT SECTION — TE PERFORMANCE OVERVIEW TABLE */}
       {/* ========================================================================= */}
       <SectionCard
-        title="TSE Performance Overview"
+        title="TE Performance Overview"
         subtitle="Ranked technical support performance matrix based on candidate submissions and marketing quality evaluations."
         actions={
           <div className="text-xs text-slate-500 flex items-center gap-2">
@@ -1524,13 +1526,13 @@ export default function ReportsPage() {
           <table className="w-full text-left text-xs">
             <thead>
               <tr className="border-b border-slate-200 bg-slate-50/80 text-slate-600 uppercase tracking-wider text-[11px] font-bold">
-                <th className="py-3 px-4">TSE ID</th>
+                <th className="py-3 px-4">TE ID</th>
                 <th
                   className="py-3 px-4 cursor-pointer hover:text-slate-900 transition-colors"
                   onClick={() => toggleSort('name')}
                 >
                   <div className="flex items-center gap-1.5">
-                    <span>TSE Name</span>
+                    <span>TE Name</span>
                     <ArrowUpDown size={12} className={sortBy === 'name' ? 'text-blue-600' : 'text-slate-400'} />
                   </div>
                 </th>
@@ -1579,14 +1581,14 @@ export default function ReportsPage() {
                     onClick={() => setDrillDownTse(tse)}
                     className="hover:bg-blue-50/40 transition-colors cursor-pointer group"
                   >
-                    {/* Column 1: TSE ID */}
+                    {/* Column 1: TE ID */}
                     <td className="py-3.5 px-4 font-mono whitespace-nowrap">
                       <span className="px-2 py-0.5 rounded bg-blue-50 border border-blue-200 text-blue-700 text-[11px] font-semibold">
                         {tse.id}
                       </span>
                     </td>
 
-                    {/* Column 2: TSE Name */}
+                    {/* Column 2: TE Name */}
                     <td className="py-3.5 px-4">
                       <div className="flex items-center gap-2.5">
                         <div className="h-8 w-8 rounded-lg bg-blue-50 border border-blue-200 text-blue-700 font-bold text-xs flex items-center justify-center shrink-0 group-hover:border-blue-400 group-hover:bg-blue-100 transition-colors">
@@ -1594,7 +1596,7 @@ export default function ReportsPage() {
                         </div>
                         <div>
                           <div className="font-semibold text-slate-900 group-hover:text-blue-700 transition-colors">
-                            {roleIsMarketing(currentRole) ? (tse.id || 'TSE-ID') : tse.name}
+                            {roleIsMarketing(currentRole) ? (tse.id || 'TE-ID') : tse.name}
                           </div>
                           {!roleIsMarketing(currentRole) && canViewRealName && tse.employeeName && (
                             <div className="text-[10px] text-slate-500 truncate">
@@ -1664,7 +1666,7 @@ export default function ReportsPage() {
       </SectionCard>
 
       {/* ========================================================================= */}
-      {/* TSE ROW CLICK / DRILL-DOWN MODAL */}
+      {/* TE ROW CLICK / DRILL-DOWN MODAL */}
       {/* ========================================================================= */}
       <Dialog open={!!drillDownTse} onOpenChange={(open) => !open && setDrillDownTse(null)}>
         <DialogContent className="bg-white border border-slate-200 text-slate-900 max-w-4xl max-h-[90vh] overflow-hidden flex flex-col p-0 shadow-2xl rounded-2xl">
@@ -1673,10 +1675,10 @@ export default function ReportsPage() {
             <div>
               <div className="flex items-center gap-2 text-xs font-bold text-blue-700 uppercase tracking-wider">
                 <UserRound size={14} />
-                <span>TSE Performance & Feedback Intelligence</span>
+                <span>TE Performance & Feedback Intelligence</span>
               </div>
               <DialogTitle className="text-2xl font-bold text-slate-900 mt-1 flex items-center gap-2.5 flex-wrap">
-                <span>{roleIsMarketing(currentRole) ? (drillDownTse?.id || 'TSE-ID') : drillDownTse?.name}</span>
+                <span>{roleIsMarketing(currentRole) ? (drillDownTse?.id || 'TE-ID') : drillDownTse?.name}</span>
                 <span className="text-xs font-mono px-2 py-0.5 rounded bg-blue-50 border border-blue-200 text-blue-700 font-semibold">
                   {drillDownTse?.id}
                 </span>
@@ -1719,19 +1721,21 @@ export default function ReportsPage() {
             {/* Feedback Breakdown Summary KPI Cards */}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               {/* Candidate Rating Box */}
-              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-1">
-                <div className="text-[10px] uppercase tracking-wider font-bold text-slate-500">Candidate Feedback</div>
-                <div className="flex items-center gap-1.5 mt-1">
-                  <Star size={16} className="text-amber-500 fill-amber-400" />
-                  <span className="text-lg font-bold text-slate-900 tabular-nums">
-                    {drillDownTse?.candidateAvg !== null ? drillDownTse?.candidateAvg.toFixed(2) : 'N/A'}
-                  </span>
-                  <span className="text-slate-500 text-xs">/ 5</span>
+              {candidateSagaEnabled && (
+                <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-1">
+                  <div className="text-[10px] uppercase tracking-wider font-bold text-slate-500">Candidate Feedback</div>
+                  <div className="flex items-center gap-1.5 mt-1">
+                    <Star size={16} className="text-amber-500 fill-amber-400" />
+                    <span className="text-lg font-bold text-slate-900 tabular-nums">
+                      {drillDownTse?.candidateAvg !== null ? drillDownTse?.candidateAvg.toFixed(2) : 'N/A'}
+                    </span>
+                    <span className="text-slate-500 text-xs">/ 5</span>
+                  </div>
+                  <div className="text-[10px] text-slate-500">
+                    {drillDownTse?.candidateCount} verified candidate submissions
+                  </div>
                 </div>
-                <div className="text-[10px] text-slate-500">
-                  {drillDownTse?.candidateCount} verified candidate submissions
-                </div>
-              </div>
+              )}
 
               {/* Marketing Review Box */}
               <div className="p-3.5 rounded-xl bg-purple-50/50 border border-purple-200 space-y-1">
@@ -1771,7 +1775,7 @@ export default function ReportsPage() {
                   <span>Candidate Session Details ({drillDownTse?.sessions?.length || 0})</span>
                 </h4>
                 <span className="text-[10px] text-slate-500">
-                  Complete candidate history for this TSE
+                  Complete candidate history for this TE
                 </span>
               </div>
 
@@ -1794,7 +1798,7 @@ export default function ReportsPage() {
                     {(!drillDownTse?.sessions || drillDownTse.sessions.length === 0) ? (
                       <tr>
                         <td colSpan={9} className="py-8 text-center text-slate-500">
-                          No candidate sessions recorded for this TSE under current filter conditions.
+                          No candidate sessions recorded for this TE under current filter conditions.
                         </td>
                       </tr>
                     ) : (

@@ -107,7 +107,7 @@ export const isCancelledOrRescheduled = (statusRaw, ivStatusRaw, outcomeRaw) => 
 };
 
 export default function FeedbackPage() {
-  const { feedbacks, addMarketingReview, submitCandidateFeedback, currentRole, currentUser, createPendingFeedbackLink, slaTickets, updateSlaTicket, tasks, users } = useApp();
+  const { feedbacks, addMarketingReview, submitCandidateFeedback, currentRole, currentUser, createPendingFeedbackLink, slaTickets, updateSlaTicket, tasks, users, candidateSagaEnabled } = useApp();
   const canViewRealName = ['upper_management', 'management', 'tsm'].includes(currentRole);
   const canViewTseReviewCol = ['upper_management', 'tsm', 'management', 'marketing_tl', 'marketing_sr'].includes(currentRole);
   const canSubmitReview = currentRole !== 'marketing_tl' && ['marketing_sr', 'recruiter', 'management', 'upper_management'].includes(currentRole);
@@ -124,7 +124,7 @@ export default function FeedbackPage() {
   const [selectedTechSupport, setSelectedTechSupport] = useState(null); // { name, date }
   const [activeCandidateFeedback, setActiveCandidateFeedback] = useState(null); // record
   const [activeMarketingReviewModal, setActiveMarketingReviewModal] = useState(null); // record
-  const [activeTseReviewModal, setActiveTseReviewModal] = useState(null); // TSE Review for candidate record
+  const [activeTseReviewModal, setActiveTseReviewModal] = useState(null); // TE Review for candidate record
 
   // Row-level Generated Link Modal State
   const [activeLinkModal, setActiveLinkModal] = useState(null); // { record, link }
@@ -139,7 +139,7 @@ export default function FeedbackPage() {
     comments: '',
   });
 
-  // Helper to build sharable candidate link with dynamic job role and authoritative TSE ID
+  // Helper to build sharable candidate link with dynamic job role and authoritative TE ID
   const buildCandidateLink = (record) => {
     const origin = window.location.origin;
     const pathname = window.location.pathname;
@@ -162,10 +162,13 @@ export default function FeedbackPage() {
     }
   };
 
-  // 1-Click: Fetches DB details (recruiter name, TSE name & official ID, candidate, company, role) directly from the row / linked task and generates link
+  // 1-Click: Fetches DB details (recruiter name, TE name & official ID, candidate, company, role) directly from the row / linked task and generates link
   const handleGenerateAndCopyRowLink = (row) => {
+    if (!candidateSagaEnabled) {
+      return;
+    }
     if (['tsm', 'tse'].includes(currentRole)) {
-      toast.error('TSM is not authorized to generate Candidate SAGA feedback links.');
+      toast.error('TM is not authorized to generate candidate feedback links.');
       return;
     }
 
@@ -175,7 +178,7 @@ export default function FeedbackPage() {
       (row.candidateName && t.candidateName === row.candidateName)
     );
 
-    // Authoritative TSE / TSM resolution from users & TECH_SUPPORT_TEAM
+    // Authoritative TE / TM resolution from users & TECH_SUPPORT_TEAM
     const assignedUserId = linkedTask?.assigneeId || row.assigneeId || row.techSupportId;
     const assignedUser = (users || []).find(u => u.id === assignedUserId || u.empId === assignedUserId || u.tttNbId === assignedUserId) ||
                          (users || []).find(u => u.name?.toLowerCase() === (row.techSupport || linkedTask?.techPerson || '').toLowerCase() ||
@@ -209,7 +212,7 @@ export default function FeedbackPage() {
       }
     } catch (err) {}
 
-    toast.success(`Feedback link generated & copied! Recruiter: ${recruiter} • TSE: ${tseCodeName} (${officialTseId}) • Role: ${jobRole}`);
+    toast.success(`Feedback link generated & copied! Recruiter: ${recruiter} • TE: ${tseCodeName} (${officialTseId}) • Role: ${jobRole}`);
     setActiveLinkModal({
       record: {
         ...row,
@@ -254,7 +257,7 @@ export default function FeedbackPage() {
     const taskRows = activeTasks.map(t => {
       const fb = feedbackByTaskId.get(String(t.id));
 
-      // Resolve assigned TSE accurately from task & users without falling back to Abhishek
+      // Resolve assigned TE accurately from task & users without falling back to Abhishek
       const assignedUserId = t.assigneeId;
       const assignedUser = (users || []).find(u =>
         u.id === assignedUserId ||
@@ -513,7 +516,7 @@ export default function FeedbackPage() {
   const handleSaveMarketingReview = () => {
     if (!activeMarketingReviewModal) return;
     if (currentRole === 'marketing_tl') {
-      toast.error('Marketing TL is not authorized to submit TSE reviews.');
+      toast.error('Marketing TL is not authorized to submit TE reviews.');
       return;
     }
     const reviewerRoleLabel = ROLES[currentRole]?.label || 'Marketing';
@@ -536,7 +539,7 @@ export default function FeedbackPage() {
         subtitle={
           currentRole === 'external_user'
             ? 'Candidate session feedback and evaluations for your external tasks.'
-            : 'Candidate session feedback, TSE evaluations, and tech support performance ratings.'
+            : 'Candidate session feedback, TE evaluations, and tech support performance ratings.'
         }
       />
 
@@ -557,7 +560,7 @@ export default function FeedbackPage() {
               <p className="text-[11px] text-slate-600 mt-0.5">
                 {currentRole === 'marketing_tl'
                   ? 'Generate candidate feedback links for technical sessions and track candidate submissions in real time.'
-                  : 'Generate feedback links for each candidate session below, track live submissions, and log TSE reviews.'}
+                  : 'Generate feedback links for each candidate session below, track live submissions, and log TE reviews.'}
               </p>
             </div>
           </div>
@@ -572,7 +575,7 @@ export default function FeedbackPage() {
               }`}
             >
               <Clock size={12} />
-              <span>Pending TSE Reviews ({pendingTseReviews})</span>
+              <span>Pending TE Reviews ({pendingTseReviews})</span>
             </button>
             <button
               type="button"
@@ -640,45 +643,47 @@ export default function FeedbackPage() {
           )}
 
           {/* Candidate Feedback Status Filter (Pending vs Received/Submitted) */}
-          <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-lg border border-slate-200 text-xs">
-            <button
-              type="button"
-              onClick={() => setCandidateFeedbackFilter('all')}
-              className={`px-3 py-1 rounded-md transition-colors ${
-                candidateFeedbackFilter === 'all'
-                  ? 'bg-[#1416c1] text-white font-semibold shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900 font-medium'
-              }`}
-            >
-              All
-            </button>
-            <button
-              type="button"
-              onClick={() => setCandidateFeedbackFilter(candidateFeedbackFilter === 'pending' ? 'all' : 'pending')}
-              className={`flex items-center gap-1.5 px-3 py-1 rounded-md transition-colors ${
-                candidateFeedbackFilter === 'pending'
-                  ? 'bg-amber-600 text-white font-semibold shadow-xs'
-                  : 'text-slate-600 hover:text-amber-800 font-medium'
-              }`}
-              title="Filter by Pending Candidate Feedback"
-            >
-              <Clock size={12} className={candidateFeedbackFilter === 'pending' ? 'text-white' : 'text-amber-600'} />
-              <span>Pending Candidate Feedback</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setCandidateFeedbackFilter(candidateFeedbackFilter === 'received' ? 'all' : 'received')}
-              className={`flex items-center gap-1.5 px-3 py-1 rounded-md transition-colors ${
-                candidateFeedbackFilter === 'received'
-                  ? 'bg-emerald-600 text-white font-semibold shadow-xs'
-                  : 'text-slate-600 hover:text-emerald-800 font-medium'
-              }`}
-              title="Filter by Candidate Feedback Received (Submitted ✓)"
-            >
-              <CheckCircle2 size={12} className={candidateFeedbackFilter === 'received' ? 'text-white' : 'text-emerald-600'} />
-              <span>Candidate Feedback Received (Submitted ✓)</span>
-            </button>
-          </div>
+          {candidateSagaEnabled && (
+            <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-lg border border-slate-200 text-xs">
+              <button
+                type="button"
+                onClick={() => setCandidateFeedbackFilter('all')}
+                className={`px-3 py-1 rounded-md transition-colors ${
+                  candidateFeedbackFilter === 'all'
+                    ? 'bg-[#1416c1] text-white font-semibold shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900 font-medium'
+                }`}
+              >
+                All
+              </button>
+              <button
+                type="button"
+                onClick={() => setCandidateFeedbackFilter(candidateFeedbackFilter === 'pending' ? 'all' : 'pending')}
+                className={`flex items-center gap-1.5 px-3 py-1 rounded-md transition-colors ${
+                  candidateFeedbackFilter === 'pending'
+                    ? 'bg-amber-600 text-white font-semibold shadow-xs'
+                    : 'text-slate-600 hover:text-amber-800 font-medium'
+                }`}
+                title="Filter by Pending Candidate Feedback"
+              >
+                <Clock size={12} className={candidateFeedbackFilter === 'pending' ? 'text-white' : 'text-amber-600'} />
+                <span>Pending Candidate Feedback</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setCandidateFeedbackFilter(candidateFeedbackFilter === 'received' ? 'all' : 'received')}
+                className={`flex items-center gap-1.5 px-3 py-1 rounded-md transition-colors ${
+                  candidateFeedbackFilter === 'received'
+                    ? 'bg-emerald-600 text-white font-semibold shadow-xs'
+                    : 'text-slate-600 hover:text-emerald-800 font-medium'
+                }`}
+                title="Filter by Candidate Feedback Received (Submitted ✓)"
+              >
+                <CheckCircle2 size={12} className={candidateFeedbackFilter === 'received' ? 'text-white' : 'text-emerald-600'} />
+                <span>Candidate Feedback Received (Submitted ✓)</span>
+              </button>
+            </div>
+          )}
 
           {/* Type dropdown */}
           <select
@@ -703,13 +708,13 @@ export default function FeedbackPage() {
           >
             <option value="all">All Feedback Status</option>
             <option value="sla_escalated">🚨 SLA Escalated (Rating ≤ 3 Stars)</option>
-            <option value="needs_marketing_review">Pending TSE Review ⏳</option>
-            <option value="marketing_reviewed">TSE Reviewed by Marketing ✓</option>
+            <option value="needs_marketing_review">Pending TE Review ⏳</option>
+            <option value="marketing_reviewed">TE Reviewed by Marketing ✓</option>
             <option value="candidate_submitted">Candidate Submitted ✓</option>
             <option value="not_rated">Not Rated</option>
           </select>
 
-          {/* Workflow filter dropdown (Internal roles only: TSM, management, etc.) */}
+          {/* Workflow filter dropdown (Internal roles only: TM, management, etc.) */}
           {currentRole !== 'external_user' && (
             <select
               value={workflowFilter}
@@ -740,9 +745,9 @@ export default function FeedbackPage() {
                 <th className="py-3 px-4">Date</th>
                 <th className="py-3 px-4">{roleIsMarketing(currentRole) ? 'Tech ID' : 'Tech Support'}</th>
                 <th className="py-3 px-4">Candidate & Recruiter</th>
-                <th className="py-3 px-4">Status & Overall Stars</th>
+                {candidateSagaEnabled && <th className="py-3 px-4">Status & Overall Stars</th>}
                 {canViewTseReviewCol && (
-                  <th className="py-3 px-4">TSE Review for Candidate</th>
+                  <th className="py-3 px-4">TE Review for Candidate</th>
                 )}
                 <th className="py-3 px-4 text-right">Actions</th>
               </tr>
@@ -860,50 +865,52 @@ export default function FeedbackPage() {
                         </div>
                       </td>
 
-                      {/* Column 4: Candidate Status & Overall Stars */}
-                      <td className="py-3.5 px-4">
-                        {row.candidateFeedback?.submitted ? (
-                          <div className="flex flex-col gap-1.5">
-                            <div className="flex items-center gap-2 flex-wrap">
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 shadow-xs">
-                                <CheckCircle2 size={11} className="text-emerald-600" />
-                                Submitted ✓
-                              </span>
-                              <StarDisplay score={rating.score} state={rating.state} size={14} />
-                              {Number(row.candidateFeedback?.performanceRating || row.candidateFeedback?.experienceRating || 5) <= 3 && (
-                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black bg-rose-100 text-rose-800 border border-rose-300">
-                                  🚨 24h SLA Escalation (≤ 3★)
+                      {/* Column 4: Candidate Status & Overall Stars (Mirage controlled) */}
+                      {candidateSagaEnabled && (
+                        <td className="py-3.5 px-4">
+                          {row.candidateFeedback?.submitted ? (
+                            <div className="flex flex-col gap-1.5">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 shadow-xs">
+                                  <CheckCircle2 size={11} className="text-emerald-600" />
+                                  Submitted ✓
                                 </span>
-                              )}
+                                <StarDisplay score={rating.score} state={rating.state} size={14} />
+                                {Number(row.candidateFeedback?.performanceRating || row.candidateFeedback?.experienceRating || 5) <= 3 && (
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black bg-rose-100 text-rose-800 border border-rose-300">
+                                    🚨 24h SLA Escalation (≤ 3★)
+                                  </span>
+                                )}
+                              </div>
+                              <div className="flex items-center gap-3">
+                                <button
+                                  type="button"
+                                  onClick={() => setActiveCandidateFeedback(row)}
+                                  className="text-[11px] font-semibold text-[#1416c1] hover:underline flex items-center gap-1 cursor-pointer bg-blue-50/70 hover:bg-blue-100/70 px-2 py-0.5 rounded-md border border-blue-200/60"
+                                >
+                                  <span>View SAGA Details</span>
+                                  <ChevronRight size={11} />
+                                </button>
+                                {rating.state === 'COMBINED' && (
+                                  <span className="text-[10px] text-emerald-700 font-semibold">Combined (70/30)</span>
+                                )}
+                              </div>
                             </div>
-                            <div className="flex items-center gap-3">
-                              <button
-                                type="button"
-                                onClick={() => setActiveCandidateFeedback(row)}
-                                className="text-[11px] font-semibold text-[#1416c1] hover:underline flex items-center gap-1 cursor-pointer bg-blue-50/70 hover:bg-blue-100/70 px-2 py-0.5 rounded-md border border-blue-200/60"
-                              >
-                                <span>View SAGA Details</span>
-                                <ChevronRight size={11} />
-                              </button>
-                              {rating.state === 'COMBINED' && (
-                                <span className="text-[10px] text-emerald-700 font-semibold">Combined (70/30)</span>
-                              )}
+                          ) : (
+                            <div className="flex flex-col gap-1">
+                              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200 w-fit shadow-xs">
+                                <Clock size={11} className="text-amber-600 animate-pulse" />
+                                <span>Pending Candidate Feedback</span>
+                              </span>
+                              <span className="text-[10px] text-slate-400">
+                                Awaiting candidate submission
+                              </span>
                             </div>
-                          </div>
-                        ) : (
-                          <div className="flex flex-col gap-1">
-                            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200 w-fit shadow-xs">
-                              <Clock size={11} className="text-amber-600 animate-pulse" />
-                              <span>Pending Candidate Feedback</span>
-                            </span>
-                            <span className="text-[10px] text-slate-400">
-                              Awaiting candidate submission
-                            </span>
-                          </div>
-                        )}
-                      </td>
+                          )}
+                        </td>
+                      )}
 
-                      {/* Column: TSE Review for Candidate (upper_management, tsm, management, marketing_tl, marketing_sr) */}
+                      {/* Column: TE Review for Candidate (upper_management, tsm, management, marketing_tl, marketing_sr) */}
                       {canViewTseReviewCol && (
                         <td className="py-3.5 px-4">
                           {row.completionRemark ? (
@@ -911,7 +918,7 @@ export default function FeedbackPage() {
                               type="button"
                               onClick={() => setActiveTseReviewModal(row)}
                               className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300 font-bold text-xs transition-colors cursor-pointer group shadow-2xs text-left"
-                              title="Click to view TSE completion remarks"
+                              title="Click to view TE completion remarks"
                             >
                               <CheckCircle2 size={13} className="text-emerald-600 shrink-0" />
                               <span className="truncate max-w-[140px] block">
@@ -924,7 +931,7 @@ export default function FeedbackPage() {
                               type="button"
                               onClick={() => setActiveTseReviewModal(row)}
                               className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-500 text-[11px] font-medium transition-colors cursor-pointer"
-                              title="Click to check TSE review status"
+                              title="Click to check TE review status"
                             >
                               <span className="italic">No Review Yet</span>
                               <Eye size={11} className="text-slate-400" />
@@ -933,11 +940,11 @@ export default function FeedbackPage() {
                         </td>
                       )}
 
-                      {/* Column 5: Actions (Generate Link + Log TSE Review) */}
+                      {/* Column 5: Actions (Generate Link + Log TE Review) */}
                       <td className="py-3.5 px-4 text-right whitespace-nowrap">
                         <div className="flex items-center justify-end gap-2">
                           {/* Generate Link Button for Marketing SR / TL */}
-                          {!['tsm', 'tse'].includes(currentRole) && (
+                          {candidateSagaEnabled && !['tsm', 'tse'].includes(currentRole) && (
                             <button
                               type="button"
                               onClick={() => handleGenerateAndCopyRowLink(row)}
@@ -949,7 +956,7 @@ export default function FeedbackPage() {
                             </button>
                           )}
 
-                          {/* TSE Review Button (Restricted: Marketing TL cannot log or edit reviews) */}
+                          {/* TE Review Button (Restricted: Marketing TL cannot log or edit reviews) */}
                           {canSubmitReview ? (
                             row.marketingReview?.reviewed ? (
                               <div className="flex items-center gap-2">
@@ -972,7 +979,7 @@ export default function FeedbackPage() {
                                 className="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white shadow-sm shadow-purple-600/30 flex items-center gap-1.5 transition-all hover:scale-[1.02] active:scale-[0.98]"
                               >
                                 <ShieldCheck size={12} />
-                                <span>Log TSE Review</span>
+                                <span>Log TE Review</span>
                               </button>
                             )
                           ) : (
@@ -1014,7 +1021,7 @@ export default function FeedbackPage() {
               </div>
               <DialogTitle className="text-2xl font-bold text-slate-900 mt-1 flex items-center gap-3">
                 {roleIsMarketing(currentRole) ? (
-                  <span className="font-mono text-[#1416c1]">{TECH_SUPPORT_TEAM.find(t => t.supportName === selectedTechSupport?.name)?.id || selectedTechSupport?.name || 'TSE-ID'}</span>
+                  <span className="font-mono text-[#1416c1]">{TECH_SUPPORT_TEAM.find(t => t.supportName === selectedTechSupport?.name)?.id || selectedTechSupport?.name || 'TE-ID'}</span>
                 ) : (
                   <>
                     <span>{selectedTechSupport?.name}</span>
@@ -1111,18 +1118,20 @@ export default function FeedbackPage() {
                           <td className="py-3.5 px-4 text-right">
                             <div className="flex items-center justify-end gap-2">
                               {/* View Candidate Feedback Button */}
-                              <button
-                                type="button"
-                                onClick={() => setActiveCandidateFeedback(item)}
-                                className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-all flex items-center gap-1.5 ${
-                                  candFeedbackSubmitted
-                                    ? 'bg-blue-50 text-[#1416c1] border-blue-200 hover:bg-blue-100'
-                                    : 'bg-slate-100 text-slate-600 border-slate-200 hover:text-slate-900'
-                                }`}
-                              >
-                                <span>View Candidate Feedback</span>
-                                {candFeedbackSubmitted && <Check size={12} className="text-[#1416c1]" />}
-                              </button>
+                              {candidateSagaEnabled && (
+                                <button
+                                  type="button"
+                                  onClick={() => setActiveCandidateFeedback(item)}
+                                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-all flex items-center gap-1.5 ${
+                                    candFeedbackSubmitted
+                                      ? 'bg-blue-50 text-[#1416c1] border-blue-200 hover:bg-blue-100'
+                                      : 'bg-slate-100 text-slate-600 border-slate-200 hover:text-slate-900'
+                                  }`}
+                                >
+                                  <span>View Candidate Feedback</span>
+                                  {candFeedbackSubmitted && <Check size={12} className="text-[#1416c1]" />}
+                                </button>
+                              )}
 
                               {/* Marketing Review Button */}
                               {canSubmitReview ? (
@@ -1317,7 +1326,7 @@ export default function FeedbackPage() {
                           <span className="font-semibold text-slate-800">{deadlineDate.toLocaleString()}</span>
                         </div>
                         <div>
-                          <span className="text-slate-500 font-bold uppercase text-[9px] block">Responsible TSM</span>
+                          <span className="text-slate-500 font-bold uppercase text-[9px] block">Responsible TM</span>
                           <span className="font-semibold text-slate-800">{ticket?.responsibleTsm || 'Tech Support Manager'}</span>
                         </div>
                       </div>
@@ -1343,7 +1352,7 @@ export default function FeedbackPage() {
                             onClick={() => {
                               const note = prompt('Enter resolution details:');
                               if (note) {
-                                updateSlaTicket(ticket.id, { status: 'Resolved', resolutionDetails: note, actionTaken: 'Resolved by TSM via Candidate SAGA modal' });
+                                updateSlaTicket(ticket.id, { status: 'Resolved', resolutionDetails: note, actionTaken: 'Resolved by TM via Candidate SAGA modal' });
                                 toast.success('SLA ticket marked as Resolved!');
                               }
                             }}
@@ -1404,7 +1413,7 @@ export default function FeedbackPage() {
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-xs font-bold text-purple-700 uppercase tracking-wider">
                 <ShieldCheck size={14} />
-                <span>Log TSE Performance Review</span>
+                <span>Log TE Performance Review</span>
               </div>
               <span className="text-[10px] px-2 py-0.5 rounded-full font-mono bg-purple-100 text-purple-800 border border-purple-200 font-semibold">
                 {ROLES[currentRole]?.label || 'Marketing'}
@@ -1431,7 +1440,7 @@ export default function FeedbackPage() {
 
           <div className="p-5 overflow-y-auto space-y-4 flex-1 text-xs">
             <div className="p-3 bg-purple-50 border border-purple-200 rounded-xl text-purple-900 text-[11px] leading-relaxed">
-              <strong>Evaluation Formula:</strong> When saved by Marketing TL / SR, the overall rating combines <strong>70% Candidate Feedback</strong> and <strong>30% Marketing TSE Review</strong>.
+              <strong>Evaluation Formula:</strong> When saved by Marketing TL / SR, the overall rating combines <strong>70% Candidate Feedback</strong> and <strong>30% Marketing TE Review</strong>.
             </div>
 
             {/* Form Fields: 1 to 5 Stars */}
@@ -1457,7 +1466,7 @@ export default function FeedbackPage() {
                 onChange={(v) => setMarketingForm({ ...marketingForm, communication: v })}
               />
               <InteractiveStarPicker
-                label="5. Overall TSE Evaluation Score"
+                label="5. Overall TE Evaluation Score"
                 value={marketingForm.overallRating}
                 onChange={(v) => setMarketingForm({ ...marketingForm, overallRating: v })}
               />
@@ -1466,11 +1475,11 @@ export default function FeedbackPage() {
             {/* Comments Field */}
             <div className="space-y-1.5">
               <label className="text-xs font-bold text-slate-800">
-                6. Marketing Observations & Feedback for TSE (Optional)
+                6. Marketing Observations & Feedback for TE (Optional)
               </label>
               <Textarea
                 rows={3}
-                placeholder="Enter observations on TSE's support quality, candidate rapport, technical proficiency, adherence to protocol..."
+                placeholder="Enter observations on TE's support quality, candidate rapport, technical proficiency, adherence to protocol..."
                 value={marketingForm.comments}
                 onChange={(e) => setMarketingForm({ ...marketingForm, comments: e.target.value })}
                 className="bg-white border-slate-300 text-slate-900 placeholder-slate-400 text-xs rounded-xl focus:border-purple-600 focus:ring-1 focus:ring-purple-200"
@@ -1496,7 +1505,7 @@ export default function FeedbackPage() {
                 className="h-9 px-5 rounded-lg bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white text-xs font-semibold shadow-md shadow-purple-600/30 transition-all flex items-center gap-1.5"
               >
                 <ShieldCheck size={14} />
-                <span>Save TSE Review</span>
+                <span>Save TE Review</span>
               </button>
             </div>
           </div>
@@ -1517,7 +1526,7 @@ export default function FeedbackPage() {
                   Candidate Feedback Link Generated
                 </DialogTitle>
                 <DialogDescription className="text-xs text-slate-500 mt-0.5">
-                  Direct link generated with assigned NetBounce recruiter & TSE.
+                  Direct link generated with assigned NetBounce recruiter & TE.
                 </DialogDescription>
               </div>
             </div>
@@ -1556,7 +1565,7 @@ export default function FeedbackPage() {
                     <span className="text-[10px] text-slate-500 block">{activeLinkModal.record.teamName || 'Team Mukesh'}</span>
                   </div>
                   <div className="bg-white p-2.5 rounded-lg border border-slate-200">
-                    <span className="text-[10px] text-slate-400 block font-medium">Assigned TSE</span>
+                    <span className="text-[10px] text-slate-400 block font-medium">Assigned TE</span>
                     <span className="font-bold text-[#1416c1]">{activeLinkModal.record.techSupport}</span>
                     <span className="text-[10px] font-mono text-blue-600 block">{activeLinkModal.record.techSupportId}</span>
                   </div>
@@ -1648,7 +1657,7 @@ export default function FeedbackPage() {
         </DialogContent>
       </Dialog>
 
-      {/* TSE Review for Candidate Modal */}
+      {/* TE Review for Candidate Modal */}
       <Dialog open={!!activeTseReviewModal} onOpenChange={(open) => !open && setActiveTseReviewModal(null)}>
         <DialogContent className="sm:max-w-md bg-white text-slate-900 border border-slate-200 p-0 overflow-hidden shadow-2xl">
           <DialogHeader className="p-5 border-b border-slate-100 bg-slate-50/80">
@@ -1658,7 +1667,7 @@ export default function FeedbackPage() {
               </div>
               <div>
                 <DialogTitle className="text-base font-bold text-slate-900">
-                  TSE Review for {activeTseReviewModal?.candidateName}
+                  TE Review for {activeTseReviewModal?.candidateName}
                 </DialogTitle>
                 <DialogDescription className="text-xs text-slate-500 mt-0.5">
                   {activeTseReviewModal?.company} • {activeTseReviewModal?.jobRole}
@@ -1668,10 +1677,10 @@ export default function FeedbackPage() {
           </DialogHeader>
 
           <div className="p-5 space-y-4">
-            {/* TSE & Session Info */}
+            {/* TE & Session Info */}
             <div className="grid grid-cols-2 gap-3 p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs">
               <div>
-                <span className="text-slate-500 block text-[10px] uppercase font-bold">Assigned TSE</span>
+                <span className="text-slate-500 block text-[10px] uppercase font-bold">Assigned TE</span>
                 <span className="font-bold text-slate-900 text-xs">
                   {activeTseReviewModal?.techSupport}
                   {canViewRealName && activeTseReviewModal?.employeeName && activeTseReviewModal.employeeName !== activeTseReviewModal.techSupport && (
@@ -1679,7 +1688,7 @@ export default function FeedbackPage() {
                   )}
                 </span>
                 <span className="text-[10px] text-blue-600 font-mono block">
-                  {activeTseReviewModal?.techSupportId || 'TSE-ID'}
+                  {activeTseReviewModal?.techSupportId || 'TE-ID'}
                 </span>
               </div>
               <div>
@@ -1693,11 +1702,11 @@ export default function FeedbackPage() {
               </div>
             </div>
 
-            {/* TSE Completion Remarks Body */}
+            {/* TE Completion Remarks Body */}
             <div>
               <div className="text-xs font-bold uppercase tracking-wider text-slate-700 mb-1.5 flex items-center gap-1.5">
                 <MessageSquare size={13} className="text-emerald-600" />
-                TSE Completion Remarks (Evaluation)
+                TE Completion Remarks (Evaluation)
               </div>
               {activeTseReviewModal?.completionRemark ? (
                 <div className="p-4 rounded-xl bg-emerald-50/70 border border-emerald-200 text-emerald-950 text-xs leading-relaxed font-medium whitespace-pre-wrap">
@@ -1705,13 +1714,13 @@ export default function FeedbackPage() {
                 </div>
               ) : (
                 <div className="p-4 rounded-xl bg-slate-50 border border-dashed border-slate-200 text-center text-xs text-slate-500 italic">
-                  No completion remarks submitted by TSE for this candidate yet.
+                  No completion remarks submitted by TE for this candidate yet.
                 </div>
               )}
             </div>
 
             {/* Candidate Feedback snippet if available */}
-            {activeTseReviewModal?.candidateFeedback?.submitted && (
+            {candidateSagaEnabled && activeTseReviewModal?.candidateFeedback?.submitted && (
               <div className="p-3 rounded-xl bg-blue-50/60 border border-blue-200 text-xs space-y-1">
                 <div className="font-bold text-blue-900 text-[11px] flex items-center justify-between">
                   <span>Candidate Rating:</span>

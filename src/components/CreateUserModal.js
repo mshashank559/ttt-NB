@@ -8,8 +8,8 @@ import { toast } from 'sonner';
 export const ASSIGNABLE_ROLES = [
   { id: 'upper_management', label: 'Upper Management', short: 'UM', defaultDept: 'Executive', color: 'text-purple-600 bg-purple-50 dark:bg-purple-900/20 border-purple-200 dark:border-purple-800' },
   { id: 'management', label: 'Management', short: 'MG', defaultDept: 'Operations', color: 'text-blue-600 bg-blue-50 dark:bg-blue-900/20 border-blue-200 dark:border-blue-800' },
-  { id: 'tse', label: 'TSE', short: 'TSE', defaultDept: 'Tech Support', color: 'text-emerald-600 bg-emerald-50 dark:bg-emerald-900/20 border-emerald-200 dark:border-emerald-800' },
-  { id: 'tsm', label: 'TSM', short: 'TSM', defaultDept: 'Tech Support', color: 'text-indigo-600 bg-indigo-50 dark:bg-indigo-900/20 border-indigo-200 dark:border-indigo-800' },
+  { id: 'tse', label: 'TE', short: 'TE', defaultDept: 'Tech Support', color: 'text-emerald-600 bg-emerald-50 dark:bg-emerald-900/20 border-emerald-200 dark:border-emerald-800' },
+  { id: 'tsm', label: 'TM', short: 'TM', defaultDept: 'Tech Support', color: 'text-indigo-600 bg-indigo-50 dark:bg-indigo-900/20 border-indigo-200 dark:border-indigo-800' },
   { id: 'marketing_tl', label: 'Marketing TL', short: 'MTL', defaultDept: 'Marketing', color: 'text-amber-600 bg-amber-50 dark:bg-amber-900/20 border-amber-200 dark:border-amber-800' },
   { id: 'marketing_sr', label: 'Marketing SR', short: 'MSR', defaultDept: 'Marketing', color: 'text-rose-600 bg-rose-50 dark:bg-rose-900/20 border-rose-200 dark:border-rose-800' },
   { id: 'external_user', label: 'External User', short: 'EXT', defaultDept: 'External', color: 'text-teal-600 bg-teal-50 dark:bg-teal-900/20 border-teal-200 dark:border-teal-800' },
@@ -97,12 +97,12 @@ export default function CreateUserModal({ open, onOpenChange }) {
   // Automatically computed next TTT-NB ID (no manual entry required)
   const nextTttNbId = useMemo(() => getNextTttNbId(users), [users]);
 
-  // Permission guard: Management, Upper Management, and TSM
+  // Permission guard: Management, Upper Management, and TM
   const isManagement = currentRole === 'management' || currentRole === 'upper_management';
   const isTsm = currentRole === 'tsm';
   const isAuthorized = isManagement || isTsm;
 
-  // TSM can ONLY create TSE and TSM accounts
+  // TM can ONLY create TE and TM accounts
   const availableRoles = useMemo(() => {
     return isTsm ? ASSIGNABLE_ROLES.filter(r => r.id === 'tse' || r.id === 'tsm') : ASSIGNABLE_ROLES;
   }, [isTsm]);
@@ -124,12 +124,12 @@ export default function CreateUserModal({ open, onOpenChange }) {
     e.preventDefault();
 
     if (!isAuthorized) {
-      toast.error('Permission Denied: User creation is restricted to Management and TSM.');
+      toast.error('Permission Denied: User creation is restricted to Management and TM.');
       return;
     }
 
     if (isTsm && !['tse', 'tsm'].includes(role)) {
-      toast.error('Permission Denied: TSM is only authorized to create TSE and TSM accounts.');
+      toast.error('Permission Denied: TM is only authorized to create TE and TM accounts.');
       return;
     }
 

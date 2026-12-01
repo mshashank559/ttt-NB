@@ -5,10 +5,11 @@ import {
   LayoutDashboard, ClipboardList, UserRoundCheck, CalendarRange, LineChart, Bell,
   Users, FileBarChart, Settings as SettingsIcon, UserCircle, Sliders, LogOut, Search,
   ChevronLeft, PanelLeft, Menu, X, Boxes, MessageSquareQuote,
-  Sparkles, ChevronDown, UserPlus,
+  Sparkles, ChevronDown, UserPlus, ShieldCheck,
 } from 'lucide-react';
 import AvatarPickerModal from './AvatarPickerModal';
 import NbAiPanel from './NbAiPanel';
+import MirageAuthModal from './MirageAuthModal';
 import { useApp } from '../context/AppContext';
 import { ROLES, permissionsByRole, sortTasksByInterviewPriority } from '../data/mockData';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from './ui/tooltip';
@@ -66,18 +67,34 @@ const breadcrumbMap = {
   '/settings': 'Settings',
   '/profile': 'My Profile',
   '/preferences': 'Preferences',
+  '/mirage': 'Mirage',
 };
 
 const Sidebar = ({ mobile, onClose, onOpenAvatarModal }) => {
-  const { currentRole, currentUser, userAvatar, sidebarCollapsed, setSidebarCollapsed } = useApp();
+  const { currentRole, currentUser, userAvatar, sidebarCollapsed, setSidebarCollapsed, candidateSagaEnabled, isMirageAuthorized, mirageUnlocked } = useApp();
   const location = useLocation();
   const allowed = permissionsByRole[currentRole] || [];
   const collapsed = !mobile && sidebarCollapsed;
 
-  const sections = useMemo(() => NAV_SECTIONS.map(sec => ({
-    ...sec,
-    items: sec.items.filter(it => allowed.includes(it.key)),
-  })).filter(sec => sec.items.length), [allowed]);
+  const sections = useMemo(() => {
+    const baseSections = NAV_SECTIONS.map(sec => ({
+      ...sec,
+      items: sec.items.filter(it => {
+        if (!allowed.includes(it.key)) return false;
+        if (!candidateSagaEnabled && currentRole === 'external_user' && it.key === 'feedback') return false;
+        return true;
+      }),
+    })).filter(sec => sec.items.length);
+
+    if (mirageUnlocked && isMirageAuthorized) {
+      baseSections.push({
+        title: 'Security',
+        items: [{ key: 'mirage', label: 'MIRAGE', to: '/mirage', icon: ShieldCheck }],
+      });
+    }
+
+    return baseSections;
+  }, [allowed, candidateSagaEnabled, currentRole, mirageUnlocked, isMirageAuthorized]);
 
   return (
     <aside
@@ -586,6 +603,7 @@ export default function AppShell({ children }) {
 
       <CommandPalette />
       <AvatarPickerModal open={avatarModalOpen} onOpenChange={setAvatarModalOpen} />
+      <MirageAuthModal />
     </div>
   );
 }

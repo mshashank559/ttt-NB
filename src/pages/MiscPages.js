@@ -41,7 +41,7 @@ export const Users = () => {
   const isTsm = currentRole === 'tsm';
   const canManageUsers = isManagement || isTsm;
 
-  // TSM can ONLY view and manage TSE and TSM accounts. All other roles are hidden and protected.
+  // TM can ONLY view and manage TE and TM accounts. All other roles are hidden and protected.
   const baseUsers = isTsm
     ? (users || []).filter(u => u.role === 'tse' || u.role === 'tsm')
     : (users || []);
@@ -84,7 +84,7 @@ export const Users = () => {
     <div className="space-y-6">
       <PageHeader
         title="Users"
-        subtitle={isTsm ? "Manage TSE and TSM credentials and accounts." : "Manage access across the organization."}
+        subtitle={isTsm ? "Manage TE and TM credentials and accounts." : "Manage access across the organization."}
         actions={
           canManageUsers && (
             <button
@@ -179,7 +179,7 @@ export const Users = () => {
               onChange={handleRoleFilterChange}
               className="h-8.5 px-2.5 rounded-lg border border-slate-200 dark:border-white/10 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-700 dark:text-slate-200 outline-none cursor-pointer"
             >
-              <option value="all">{isTsm ? 'All Roles (TSE & TSM)' : 'All Roles'}</option>
+              <option value="all">{isTsm ? 'All Roles (TE & TM)' : 'All Roles'}</option>
               {availableFilterRoles.map(r => (
                 <option key={r.id} value={r.id}>{r.label}</option>
               ))}

@@ -31,7 +31,7 @@ const formatMessageText = (text) => {
 };
 
 export default function NbAiPanel({ isOpen, onClose }) {
-  const { tasks, visibleInterviews, interviews, users, currentUser, currentRole, feedbacks } = useApp();
+  const { tasks, visibleInterviews, interviews, users, currentUser, currentRole, feedbacks, isMirageAuthorized, verifyMirageTrigger } = useApp();
   const salutation = currentUser?.name || 'there';
 
   const [messages, setMessages] = useState(() => [
@@ -59,6 +59,19 @@ export default function NbAiPanel({ isOpen, onClose }) {
   const handleSend = async (textToSend) => {
     const query = textToSend || inputText;
     if (!query.trim()) return;
+
+    // Layer 1 Mirage Check (server-verified; trigger phrase never exposed in frontend or leaked to LLM)
+    if (isMirageAuthorized && verifyMirageTrigger) {
+      try {
+        const triggerRes = await verifyMirageTrigger(query.trim());
+        if (triggerRes?.matched) {
+          setInputText('');
+          setIsThinking(false);
+          if (onClose) onClose();
+          return;
+        }
+      } catch (e) {}
+    }
 
     const userMsg = {
       id: `user-${Date.now()}`,
@@ -119,7 +132,7 @@ export default function NbAiPanel({ isOpen, onClose }) {
   };
 
   const quickPrompts = [
-    'Who is best TSE member?',
+    'Who is best TE member?',
     'Interview Clear Rate?',
     'Overdue tasks summary',
     'Amber Afreen task status',

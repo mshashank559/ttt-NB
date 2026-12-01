@@ -104,7 +104,25 @@ export default function CandidateSaga() {
     return () => clearTimeout(timer);
   }, [introActive, introStage]);
 
-  const { addSagaFeedback, submitCandidateFeedback, tasks, feedbacks } = useApp() || {};
+  const { addSagaFeedback, submitCandidateFeedback, tasks, feedbacks, candidateSagaEnabled } = useApp() || {};
+  const [liveFlagEnabled, setLiveFlagEnabled] = useState(candidateSagaEnabled !== false);
+
+  // Authoritative backend check so direct bookmarked/public URLs enforce global flag immediately
+  useEffect(() => {
+    let active = true;
+    setLiveFlagEnabled(candidateSagaEnabled !== false);
+    fetch('/api/feature-flags')
+      .then(r => r.ok ? r.json() : null)
+      .then(data => {
+        if (active && data && typeof data.candidate_saga_enabled === 'boolean') {
+          setLiveFlagEnabled(data.candidate_saga_enabled);
+        }
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [candidateSagaEnabled]);
+
+  const sagaAccessible = candidateSagaEnabled !== false && liveFlagEnabled;
 
   const rawTaskId = (paramId || '').replace(/^fb-task-/, '');
   const matchingTask = (tasks || []).find(t => String(t.id) === String(rawTaskId) || String(t.id) === String(paramId));
@@ -294,6 +312,17 @@ export default function CandidateSaga() {
     setCurrentStep(1);
     setViewState('landing');
   };
+
+  if (!sagaAccessible) {
+    return (
+      <div className="min-h-screen w-full bg-slate-50 flex items-center justify-center p-6 text-slate-700 font-sans">
+        <div className="text-center space-y-2 max-w-sm">
+          <div className="text-5xl font-black text-slate-300">404</div>
+          <div className="text-sm font-semibold text-slate-700">This page is no longer available.</div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="relative min-h-screen w-full bg-[#0a1b42] text-slate-100 overflow-x-hidden font-sans selection:bg-[#1416c1] selection:text-white">
@@ -555,7 +584,7 @@ export default function CandidateSaga() {
             </button>
           )}
 
-          {/* TSE Interview Evaluation Tag */}
+          {/* TE Interview Evaluation Tag */}
           <div className="flex items-center gap-2 px-3.5 py-1.5 rounded-full text-xs bg-[#060c2b]/80 border border-slate-700/60 backdrop-blur-md text-slate-200 shadow-sm">
             <span className="h-2 w-2 rounded-full bg-blue-400 animate-pulse shadow-[0_0_8px_#3b82f6]" />
             <span className="font-semibold">{isExternal ? 'Candidate Session' : 'Candidate Portal'}</span>
@@ -901,7 +930,7 @@ export default function CandidateSaga() {
                     </motion.div>
                   )}
 
-                  {/* STEP 3: TSE REVIEW */}
+                  {/* STEP 3: TE REVIEW */}
                   {currentStep === 3 && (
                     <motion.div
                       key="step3"
@@ -912,14 +941,14 @@ export default function CandidateSaga() {
                     >
                       <div>
                         <span className="text-[11px] font-bold uppercase tracking-wider text-blue-400">
-                          TSE Performance Review
+                          TE Performance Review
                         </span>
                         <h2 className="text-xl sm:text-2xl font-bold text-white mt-1">
                           How did the support engineer perform?
                         </h2>
                       </div>
 
-                      {/* Confidential Session Verification (TSE Identity Protected) */}
+                      {/* Confidential Session Verification (TE Identity Protected) */}
                       <div className="p-3.5 rounded-xl bg-[#040822]/80 border border-blue-500/30 flex items-center justify-between text-xs">
                         <div className="flex items-center gap-2.5 text-blue-200">
                           <div className="h-7 w-7 rounded-lg bg-emerald-500/20 border border-emerald-500/40 text-emerald-400 flex items-center justify-center">
@@ -1055,7 +1084,7 @@ export default function CandidateSaga() {
                           rows={5}
                           value={formData.additionalFeedback}
                           onChange={e => setFormData({ ...formData, additionalFeedback: e.target.value })}
-                          placeholder="e.g. The TSE arrived on time, was extremely supportive, clarified system requirements and made the entire process seamless..."
+                          placeholder="e.g. The TE arrived on time, was extremely supportive, clarified system requirements and made the entire process seamless..."
                           className="mt-1.5 w-full p-4 rounded-2xl bg-[#040822]/80 border border-blue-500/30 focus:border-[#2546f0] focus:ring-2 focus:ring-[#1416c1]/40 text-sm text-white placeholder-slate-400 outline-none resize-none transition-all"
                         />
                       </div>

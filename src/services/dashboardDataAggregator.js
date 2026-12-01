@@ -31,7 +31,7 @@ export function buildOperationalDatabaseSnapshot({
     ? Math.round((clearedInterviews.length / conductedInterviews.length) * 100) 
     : 0;
 
-  // 2. TSE Leaderboard & Performance Scorecard Calculation
+  // 2. TE Leaderboard & Performance Scorecard Calculation
   const tseMap = new Map();
 
   TECH_SUPPORT_TEAM.forEach(t => {
@@ -66,7 +66,7 @@ export function buildOperationalDatabaseSnapshot({
     return n;
   };
 
-  // Map Tasks to TSEs
+  // Map Tasks to TEs
   tasks.forEach(t => {
     const key = nameToKey(t.techPerson || '');
     let record = tseMap.get(key);
@@ -99,7 +99,7 @@ export function buildOperationalDatabaseSnapshot({
     }
   });
 
-  // Map Feedbacks to TSEs
+  // Map Feedbacks to TEs
   feedbacks.forEach(f => {
     const key = nameToKey(f.techSupport || f.employeeName || '');
     let record = tseMap.get(key);
@@ -127,7 +127,7 @@ export function buildOperationalDatabaseSnapshot({
     }
   });
 
-  // Compute final TSE performance stats
+  // Compute final TE performance stats
   const tseScorecards = Array.from(tseMap.values()).map(t => {
     const avgScore = t.combinedRatings.length > 0
       ? (t.combinedRatings.reduce((a, b) => a + b, 0) / t.combinedRatings.length).toFixed(2)
@@ -145,7 +145,7 @@ export function buildOperationalDatabaseSnapshot({
     };
   });
 
-  // Rank TSEs (Top score & high completion first)
+  // Rank TEs (Top score & high completion first)
   tseScorecards.sort((a, b) => {
     const scoreA = a.avgScore !== null ? a.avgScore : -1;
     const scoreB = b.avgScore !== null ? b.avgScore : -1;
@@ -196,7 +196,7 @@ export function buildOperationalDatabaseSnapshot({
 - Interview Clear Rate: ${clearRate}% (Target benchmark: 60%)
 - Total Feedback Evaluations: ${feedbacks.length}
 
-2. TSE PERFORMANCE & LEADERBOARD SCORECARD (RANKED BY RATINGS & COMPLETION):
+2. TE PERFORMANCE & LEADERBOARD SCORECARD (RANKED BY RATINGS & COMPLETION):
 ${tseScorecardSummary}
 
 3. URGENT / OVERDUE TASKS:
@@ -271,17 +271,17 @@ export function generateLocalDashboardAnswer(query, snapshotData) {
     return 'My neural schema and operational architecture have been designed and engineered by Shashank for the NetBounce Operations Platform.';
   }
 
-  // Best TSE query
+  // Best TE query
   if (q.includes('best') && (q.includes('tse') || q.includes('tech') || q.includes('member') || q.includes('person') || q.includes('engineer'))) {
     if (topPerformer) {
-      return `🏆 Top Performing TSE Member:\n\n` +
+      return `🏆 Top Performing TE Member:\n\n` +
         `• Name: ${topPerformer.employeeName} (Support Alias: ${topPerformer.supportName})\n` +
         `• Overall Rating: ${topPerformer.avgScoreLabel} (Highest across team)\n` +
         `• Tasks Completed: ${topPerformer.tasksDone} out of ${topPerformer.tasksAssigned} tasks assigned (${topPerformer.completionRate} completion rate)\n` +
         `• Evaluation Status: Flawless performance with verified 5.0 candidate and marketing reviews.\n\n` +
         `Runner-up: ${tseScorecards[1] ? `${tseScorecards[1].employeeName} (${tseScorecards[1].avgScoreLabel})` : 'Amber Afreen'}.`;
     }
-    return `🏆 Top TSE Member: Prem Makwana (Kiran) and Amber Afreen (Smriti) are currently tied with top 5.0/5.0 performance ratings.`;
+    return `🏆 Top TE Member: Prem Makwana (Kiran) and Amber Afreen (Smriti) are currently tied with top 5.0/5.0 performance ratings.`;
   }
 
   // Specific member queries (Amber, Prem, Harit, Shaurya, Nikunj)
@@ -291,7 +291,7 @@ export function generateLocalDashboardAnswer(query, snapshotData) {
     q.includes(t.employeeName.toLowerCase().split(' ')[0])
   );
   if (matchedTse) {
-    return `👤 TSE Profile: ${matchedTse.employeeName} (Alias: ${matchedTse.supportName})\n\n` +
+    return `👤 TE Profile: ${matchedTse.employeeName} (Alias: ${matchedTse.supportName})\n\n` +
       `• Overall Rating: ${matchedTse.avgScoreLabel}\n` +
       `• Total Tasks Assigned: ${matchedTse.tasksAssigned}\n` +
       `• Completed: ${matchedTse.tasksDone} | Pending: ${matchedTse.tasksPending}\n` +
@@ -327,5 +327,5 @@ export function generateLocalDashboardAnswer(query, snapshotData) {
   }
 
   // Default clean answer (never dump repetitive long snapshot)
-  return `I am connected to the NetBounce Operations Platform. You can ask me any question about team members, tasks, TSE performance, or general topics.`;
+  return `I am connected to the NetBounce Operations Platform. You can ask me any question about team members, tasks, TE performance, or general topics.`;
 }

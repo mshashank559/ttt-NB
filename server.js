@@ -7,6 +7,7 @@ import { fileURLToPath } from 'url';
 import dns from 'dns';
 import fs from 'fs';
 import multer from 'multer';
+import crypto from 'crypto';
 
 // Fix Node.js Windows SRV DNS resolution only on Windows local environments
 if (process.platform === 'win32') {
@@ -327,6 +328,230 @@ const Feedback = mongoose.model('Feedback', FeedbackSchema);
 const User = mongoose.model('User', UserSchema);
 const SlaTicket = mongoose.model('SlaTicket', SlaTicketSchema);
 
+// Global Persistent Feature Flag & Mirage Security Schemas
+const SystemConfigSchema = new mongoose.Schema({
+  key: { type: String, required: true, unique: true },
+  value: { type: mongoose.Schema.Types.Mixed, required: true },
+  updatedById: String,
+  updatedByName: String,
+  updatedByRole: String,
+}, { timestamps: true });
+
+const MirageAuditLogSchema = new mongoose.Schema({
+  actorId: String,
+  actorName: String,
+  actorRole: String,
+  action: { type: String, required: true },
+  previousState: mongoose.Schema.Types.Mixed,
+  newState: mongoose.Schema.Types.Mixed,
+  success: { type: Boolean, default: true },
+  details: String,
+  ip: String,
+}, { timestamps: true });
+
+const SystemConfig = mongoose.model('SystemConfig', SystemConfigSchema);
+const MirageAuditLog = mongoose.model('MirageAuditLog', MirageAuditLogSchema);
+
+// -------------------------------------------------------------
+// MIRAGE SECURITY ENGINE (Management & Man Patel external_user ONLY)
+// -------------------------------------------------------------
+const MIRAGE_AUTHORIZED_ROLES = new Set(['management', 'external_user']);
+const MIRAGE_SALT = process.env.MIRAGE_SALT || 'nb_mirage_salt_2026_v1';
+const MIRAGE_TRIGGER_HASH = process.env.MIRAGE_TRIGGER_HASH || '593bd2fbc34d649df33dbb0fd1ef07983a47655470e091deaa52482762ef9a2daa5cee7f4c063dd4b20e3f157a825318c35693215d5d86a13f04ed96fa456223';
+const MIRAGE_PASSWORD_HASH = process.env.MIRAGE_PASSWORD_HASH || '593bd2fbc34d649df33dbb0fd1ef07983a47655470e091deaa52482762ef9a2daa5cee7f4c063dd4b20e3f157a825318c35693215d5d86a13f04ed96fa456223';
+const MIRAGE_HMAC_KEY = crypto.createHash('sha256').update((process.env.MONGODB_URI || 'ttt-nb-mirage-secret') + MIRAGE_SALT).digest();
+const MIRAGE_SESSION_TTL_MS = Number(process.env.MIRAGE_SESSION_TTL_MS) || (20 * 60 * 1000); // 20 mins inactivity timeout
+
+const mirageTriggerTokens = new Map(); // triggerToken -> { userId, expiresAt }
+const mirageActiveSessions = new Map(); // mirageToken -> { userId, name, role, lastActivity, expiresAt }
+const mirageRevokedTokens = new Set();
+const mirageRateLimiter = new Map(); // key -> { count, resetAt, lockedUntil }
+
+let _candidateSagaCache = { value: true, timestamp: 0 };
+
+async function getCandidateSagaEnabled() {
+  const now = Date.now();
+  if (_candidateSagaCache.timestamp && (now - _candidateSagaCache.timestamp < 2000)) {
+    return _candidateSagaCache.value;
+  }
+  try {
+    let cfg = await SystemConfig.findOne({ key: 'candidate_saga_enabled' }).lean();
+    if (!cfg) {
+      cfg = await SystemConfig.create({
+        key: 'candidate_saga_enabled',
+        value: true,
+        updatedById: 'system',
+        updatedByName: 'System',
+        updatedByRole: 'system',
+      });
+    }
+    const enabled = cfg.value !== false;
+    _candidateSagaCache = { value: enabled, timestamp: now };
+    return enabled;
+  } catch (err) {
+    return _candidateSagaCache.value;
+  }
+}
+
+function verifyMirageSecretHash(input, expectedHex) {
+  try {
+    if (!input || typeof input !== 'string') return false;
+    const derived = crypto.scryptSync(input.trim(), MIRAGE_SALT, 64);
+    const expected = Buffer.from(expectedHex, 'hex');
+    if (derived.length !== expected.length) return false;
+    return crypto.timingSafeEqual(derived, expected);
+  } catch (e) {
+    return false;
+  }
+}
+
+function checkMirageRateLimit(key, maxAttempts = 5, windowMs = 5 * 60 * 1000) {
+  const now = Date.now();
+  let rec = mirageRateLimiter.get(key);
+  if (!rec || now > rec.resetAt) {
+    rec = { count: 0, resetAt: now + windowMs, lockedUntil: 0 };
+  }
+  if (rec.lockedUntil && now < rec.lockedUntil) {
+    return { allowed: false, retryAfterSec: Math.ceil((rec.lockedUntil - now) / 1000) };
+  }
+  return { allowed: true, rec };
+}
+
+function recordMirageFailure(key, maxAttempts = 5, lockMs = 5 * 60 * 1000) {
+  const now = Date.now();
+  let rec = mirageRateLimiter.get(key);
+  if (!rec || now > rec.resetAt) {
+    rec = { count: 0, resetAt: now + 5 * 60 * 1000, lockedUntil: 0 };
+  }
+  rec.count += 1;
+  if (rec.count >= maxAttempts) {
+    rec.lockedUntil = now + lockMs;
+  }
+  mirageRateLimiter.set(key, rec);
+}
+
+function resetMirageRateLimit(key) {
+  mirageRateLimiter.delete(key);
+}
+
+function signMiragePayload(payloadObj) {
+  const body = Buffer.from(JSON.stringify(payloadObj)).toString('base64url');
+  const sig = crypto.createHmac('sha256', MIRAGE_HMAC_KEY).update(body).digest('base64url');
+  return `${body}.${sig}`;
+}
+
+function verifyMirageSignedToken(token) {
+  try {
+    if (!token || typeof token !== 'string' || !token.includes('.')) return null;
+    const [body, sig] = token.split('.');
+    const expectedSig = crypto.createHmac('sha256', MIRAGE_HMAC_KEY).update(body).digest('base64url');
+    const sigBuf = Buffer.from(sig);
+    const expBuf = Buffer.from(expectedSig);
+    if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) return null;
+    return JSON.parse(Buffer.from(body, 'base64url').toString('utf8'));
+  } catch (e) {
+    return null;
+  }
+}
+
+async function resolveMirageActor(req) {
+  const rawUserId = req.headers['x-user-id'] || req.body?.userId || req.body?.actorId || '';
+  const rawEmail = req.headers['x-user-email'] || req.body?.userEmail || '';
+  const claimedRole = String(req.headers['x-user-role'] || req.body?.userRole || '').toLowerCase();
+
+  let dbUser = null;
+  if (rawUserId || rawEmail) {
+    const cleanId = decodeURIComponent(String(rawUserId || '')).trim();
+    const cleanEmail = String(rawEmail || '').trim().toLowerCase();
+    dbUser = await User.findOne({
+      $or: [
+        ...(cleanId ? [{ id: cleanId }, { empId: cleanId }, { tttNbId: cleanId }, { email: cleanId.toLowerCase() }] : []),
+        ...(cleanEmail ? [{ email: cleanEmail }] : []),
+        ...(cleanId && mongoose.Types.ObjectId.isValid(cleanId) ? [{ _id: cleanId }] : []),
+      ],
+    }).lean();
+  }
+
+  if (!dbUser) return null;
+  const role = String(dbUser.role || '').toLowerCase();
+  if (!MIRAGE_AUTHORIZED_ROLES.has(role)) return null;
+  if (claimedRole && claimedRole !== role) return null;
+  return {
+    id: dbUser.id || String(dbUser._id),
+    name: dbUser.name,
+    email: dbUser.email,
+    role,
+  };
+}
+
+async function writeMirageAudit(entry) {
+  try {
+    await MirageAuditLog.create(entry);
+  } catch (e) {
+    console.warn('Mirage audit write warning:', e.message);
+  }
+}
+
+async function requireMirageSession(req, res, next) {
+  try {
+    const actor = await resolveMirageActor(req);
+    if (!actor) {
+      return res.status(403).json({ error: 'Access denied.' });
+    }
+    const token = req.headers['x-mirage-token'] || req.query.mirageToken;
+    if (!token || mirageRevokedTokens.has(token)) {
+      return res.status(401).json({ error: 'Mirage session expired or locked. Please re-authenticate.' });
+    }
+    const decoded = verifyMirageSignedToken(token);
+    if (!decoded || decoded.userId !== actor.id || decoded.role !== actor.role) {
+      return res.status(401).json({ error: 'Mirage session expired or invalid. Please re-authenticate.' });
+    }
+
+    const now = Date.now();
+    let sess = mirageActiveSessions.get(token);
+    if (!sess) {
+      // Allow token within issued window after restart if not explicitly locked
+      if (!decoded.exp || now > decoded.exp) {
+        return res.status(401).json({ error: 'Mirage session expired due to inactivity. Please re-authenticate.' });
+      }
+      sess = {
+        userId: actor.id,
+        name: actor.name,
+        role: actor.role,
+        lastActivity: now,
+        expiresAt: decoded.exp,
+      };
+      mirageActiveSessions.set(token, sess);
+    }
+
+    if (now - sess.lastActivity > MIRAGE_SESSION_TTL_MS || now > sess.expiresAt) {
+      mirageActiveSessions.delete(token);
+      await writeMirageAudit({
+        actorId: actor.id,
+        actorName: actor.name,
+        actorRole: actor.role,
+        action: 'SESSION_EXPIRED',
+        success: true,
+        details: 'Mirage session auto-locked after inactivity.',
+        ip: req.ip,
+      });
+      return res.status(401).json({ error: 'Mirage session expired due to inactivity. Please re-authenticate.' });
+    }
+
+    // Slide inactivity window forward
+    sess.lastActivity = now;
+    sess.expiresAt = now + MIRAGE_SESSION_TTL_MS;
+    mirageActiveSessions.set(token, sess);
+
+    req.mirageActor = actor;
+    req.mirageToken = token;
+    req.mirageSession = sess;
+    next();
+  } catch (err) {
+    res.status(500).json({ error: 'Security verification error.' });
+  }
+}
+
 // -------------------------------------------------------------
 // Auto-Seed Initial Data if Collections are Empty
 // -------------------------------------------------------------
@@ -501,9 +726,9 @@ app.post('/api/users', async (req, res) => {
     const userData = { ...req.body };
     const requesterRole = req.body.requesterRole || req.headers['x-user-role'];
 
-    // TSM can ONLY create TSE and TSM users
+    // TM can ONLY create TE and TM users
     if (requesterRole === 'tsm' && !['tse', 'tsm'].includes(userData.role)) {
-      return res.status(403).json({ error: 'TSM is only authorized to create credentials for TSE and TSM.' });
+      return res.status(403).json({ error: 'TM is only authorized to create credentials for TE and TM.' });
     }
 
     if (!userData.tttNbId && userData.empId) {
@@ -557,7 +782,17 @@ app.put('/api/users/:id', async (req, res) => {
   try {
     const rawId = req.params.id;
     const userId = decodeURIComponent(rawId);
-    const updateData = { ...req.body };
+    const {
+      requesterRole: bodyRequesterRole,
+      previousEmail,
+      previousId,
+      _id,
+      createdAt,
+      updatedAt,
+      __v,
+      ...updateData
+    } = req.body || {};
+
     if (updateData.empId && !updateData.tttNbId) {
       updateData.tttNbId = updateData.empId;
     }
@@ -565,45 +800,76 @@ app.put('/api/users/:id', async (req, res) => {
       updateData.empId = updateData.tttNbId;
     }
     if (updateData.email) {
-      updateData.email = updateData.email.toLowerCase().trim();
+      updateData.email = String(updateData.email).toLowerCase().trim();
     }
-    const requesterRole = req.body.requesterRole || req.headers['x-user-role'];
+    if (updateData.name) {
+      updateData.name = String(updateData.name).trim();
+    }
+    if (updateData.password !== undefined) {
+      updateData.password = String(updateData.password).trim() || 'NetBounce@2026';
+    }
 
-    const userQuery = {
-      $or: [
-        { id: userId },
-        { empId: userId },
-        { tttNbId: userId },
-        { email: userId.toLowerCase() },
-        ...(mongoose.Types.ObjectId.isValid(userId) ? [{ _id: userId }] : [])
-      ]
-    };
+    const requesterRole = bodyRequesterRole || req.headers['x-user-role'];
+    const cleanPrevEmail = previousEmail ? String(previousEmail).toLowerCase().trim() : '';
+    const cleanPrevId = previousId ? String(previousId).trim() : '';
 
-    // TSM can ONLY update TSE and TSM users, and cannot elevate to other roles
+    const orClauses = [
+      { id: userId },
+      { empId: userId },
+      { tttNbId: userId },
+      { email: userId.toLowerCase() },
+      ...(mongoose.Types.ObjectId.isValid(userId) ? [{ _id: userId }] : []),
+    ];
+    if (cleanPrevId) {
+      orClauses.push({ id: cleanPrevId }, { empId: cleanPrevId }, { tttNbId: cleanPrevId });
+      if (mongoose.Types.ObjectId.isValid(cleanPrevId)) orClauses.push({ _id: cleanPrevId });
+    }
+    if (cleanPrevEmail) {
+      orClauses.push({ email: cleanPrevEmail });
+    }
+
+    const userQuery = { $or: orClauses };
+    const existingTarget = await User.findOne(userQuery);
+
+    // TM (tsm) can ONLY update TE (tse) and TM (tsm) users, and cannot elevate to other roles
     if (requesterRole === 'tsm') {
-      const targetUser = await User.findOne(userQuery);
-      if (targetUser && !['tse', 'tsm'].includes(targetUser.role)) {
-        return res.status(403).json({ error: 'TSM is only authorized to edit TSE and TSM accounts.' });
+      if (existingTarget && !['tse', 'tsm'].includes(existingTarget.role)) {
+        return res.status(403).json({ error: 'TM is only authorized to edit TE and TM accounts.' });
       }
       if (updateData.role && !['tse', 'tsm'].includes(updateData.role)) {
-        return res.status(403).json({ error: 'TSM cannot assign roles other than TSE or TSM.' });
+        return res.status(403).json({ error: 'TM cannot assign roles other than TE or TM.' });
       }
     }
 
-    const user = await User.findOneAndUpdate(
-      userQuery,
-      { 
-        $set: updateData,
-        $setOnInsert: {
-          id: updateData.id || userId,
-          name: updateData.name || 'User',
-          email: updateData.email || `${userId}@netbounceplacement.com`,
-          role: updateData.role || 'tse',
-          status: 'Active'
-        }
-      },
-      { returnDocument: 'after', upsert: true }
-    );
+    // Prevent duplicate email conflict against DIFFERENT user records
+    if (updateData.email) {
+      const emailOwner = await User.findOne({
+        email: updateData.email,
+        ...(existingTarget ? { _id: { $ne: existingTarget._id } } : {}),
+      }).lean();
+      if (emailOwner) {
+        return res.status(400).json({ error: 'Another user with this email/ID already exists.' });
+      }
+    }
+
+    let user;
+    if (existingTarget) {
+      user = await User.findOneAndUpdate(
+        { _id: existingTarget._id },
+        { $set: updateData },
+        { returnDocument: 'after' }
+      );
+    } else {
+      const newDoc = new User({
+        ...updateData,
+        id: updateData.id || (userId.includes('@') ? `u-${Date.now()}` : userId),
+        name: updateData.name || 'User',
+        email: updateData.email || (userId.includes('@') ? userId.toLowerCase() : `${userId}@netbounceplacement.com`),
+        role: updateData.role || 'tse',
+        status: updateData.status || 'Active',
+      });
+      user = await newDoc.save();
+    }
 
     const cleanUser = user.toObject ? user.toObject() : user;
     cleanUser.id = cleanUser.id || String(cleanUser._id);
@@ -614,6 +880,7 @@ app.put('/api/users/:id', async (req, res) => {
 
     res.json(cleanUser);
   } catch (err) {
+    console.error('Error updating user:', err);
     res.status(500).json({ error: err.message });
   }
 });
@@ -634,15 +901,21 @@ app.delete('/api/users/:id', async (req, res) => {
       ]
     };
 
-    // TSM can ONLY delete TSE and TSM users
+    // TM (tsm) can ONLY delete TE (tse) and TM (tsm) users
     if (requesterRole === 'tsm') {
       const targetUser = await User.findOne(userQuery);
       if (!targetUser || !['tse', 'tsm'].includes(targetUser.role)) {
-        return res.status(403).json({ error: 'TSM is only authorized to delete TSE and TSM accounts.' });
+        return res.status(403).json({ error: 'TM is only authorized to delete TE and TM accounts.' });
       }
     }
 
     const result = await User.findOneAndDelete(userQuery);
+    if (result) {
+      const cleanDeleted = result.toObject ? result.toObject() : result;
+      try {
+        broadcastRealtime('USER_DELETED', { id: cleanDeleted.id || String(cleanDeleted._id), _id: cleanDeleted._id, email: cleanDeleted.email });
+      } catch (e) {}
+    }
     res.json({ message: 'User deleted successfully', deleted: result });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -755,7 +1028,18 @@ app.get('/api/tasks', async (req, res) => {
     // Sort with Global Task Panel Sorting & Upcoming Task Prioritization engine
     tasks = sortTasksByInterviewPriority(tasks);
 
-    if (isGeneralQuery) {
+    const sagaEnabled = await getCandidateSagaEnabled();
+    if (!sagaEnabled) {
+      tasks = tasks.map(obj => {
+        const copy = { ...obj };
+        delete copy.candidateFeedback;
+        delete copy.feedbackLinkGenerated;
+        delete copy.feedbackLinkUrl;
+        return copy;
+      });
+    }
+
+    if (isGeneralQuery && sagaEnabled) {
       _tasksCache = { data: tasks, timestamp: Date.now() };
     }
 
@@ -942,9 +1226,17 @@ app.put('/api/tasks/:id', async (req, res) => {
 
     const callerRole = req.headers['x-user-role'] || req.body.currentRole || req.body.userRole;
     
-    // Module 1 Security: Only TSM, Management, Upper Management can assign/reassign TSEs
+    // Module 1 Security: Only TM, Management, Upper Management can assign/reassign TEs
     if (req.body.assigneeId !== undefined && callerRole && !['tsm', 'management', 'upper_management', 'admin'].includes(callerRole.toLowerCase())) {
-      return res.status(403).json({ error: 'Unauthorized: Only TSM, Management, and Upper Management can assign TSEs.' });
+      return res.status(403).json({ error: 'Unauthorized: Only TM, Management, and Upper Management can assign TEs.' });
+    }
+
+    // Enforce Candidate Saga global flag on feedback link generation
+    if (req.body.feedbackLinkGenerated === true || req.body.feedbackLinkUrl) {
+      const sagaEnabled = await getCandidateSagaEnabled();
+      if (!sagaEnabled) {
+        return res.status(403).json({ error: 'Requested action is unavailable.' });
+      }
     }
 
     const taskQuery = mongoose.Types.ObjectId.isValid(targetId)
@@ -982,7 +1274,7 @@ app.put('/api/tasks/:id', async (req, res) => {
 
             if (conflictStart < reqEnd && conflictEnd > reqStart) {
               return res.status(409).json({
-                error: `TSE is already occupied in an interview for candidate "${conflict.candidateName || 'Another session'}" at this scheduled time.`,
+                error: `TE is already occupied in an interview for candidate "${conflict.candidateName || 'Another session'}" at this scheduled time.`,
                 conflict: {
                   taskId: conflict.id,
                   candidateName: conflict.candidateName,
@@ -1193,12 +1485,12 @@ app.post('/api/tse/check-availability', async (req, res) => {
   }
 });
 
-// TSM TSE Unassign Endpoint
+// TM TE Unassign Endpoint
 app.put('/api/tasks/:id/unassign', async (req, res) => {
   try {
     const callerRole = req.headers['x-user-role'] || req.body.currentRole || req.body.userRole;
     if (callerRole && !['tsm', 'management', 'upper_management', 'admin'].includes(callerRole.toLowerCase())) {
-      return res.status(403).json({ error: 'Unauthorized: Only TSM, Management, and Upper Management can unassign TSEs.' });
+      return res.status(403).json({ error: 'Unauthorized: Only TM, Management, and Upper Management can unassign TEs.' });
     }
 
     const unassignPatch = {
@@ -1221,12 +1513,12 @@ app.put('/api/tasks/:id/unassign', async (req, res) => {
         $push: {
           timeline: {
             at: new Date().toISOString().slice(0, 10),
-            event: 'TSE unassigned. Task ready for reassignment.',
-            by: req.body.by || 'TSM',
+            event: 'TE unassigned. Task ready for reassignment.',
+            by: req.body.by || 'TM',
           }
         }
       },
-      { new: true }
+      { returnDocument: 'after' }
     );
     if (!updated) return res.status(404).json({ error: 'Task not found' });
     invalidateTasksCache();
@@ -1385,7 +1677,16 @@ app.get('/api/feedbacks', async (req, res) => {
       return obj;
     });
 
-    if (isGeneralQuery) {
+    const sagaEnabled = await getCandidateSagaEnabled();
+    if (!sagaEnabled) {
+      feedbacks = feedbacks.map(obj => {
+        const copy = { ...obj };
+        delete copy.candidateFeedback;
+        return copy;
+      });
+    }
+
+    if (isGeneralQuery && sagaEnabled) {
       _feedbacksCache = { data: feedbacks, timestamp: Date.now() };
     }
 
@@ -1453,9 +1754,14 @@ async function resolveTseAndTsm(tseIdentifier, employeeName) {
 
 app.post('/api/feedbacks', async (req, res) => {
   try {
+    const sagaEnabled = await getCandidateSagaEnabled();
+    if (!sagaEnabled) {
+      return res.status(403).json({ error: 'Requested action is unavailable.' });
+    }
+
     const callerRole = req.headers['x-user-role'] || req.body.callerRole;
     if (callerRole === 'tsm' || callerRole === 'tse') {
-      return res.status(403).json({ error: 'TSM is not authorized to generate Candidate SAGA feedback links.' });
+      return res.status(403).json({ error: 'TM is not authorized to generate candidate feedback links.' });
     }
 
     const feedback = new Feedback(req.body);
@@ -1508,6 +1814,11 @@ app.post('/api/feedbacks', async (req, res) => {
 // Candidate Submission from Candidate SAGA Portal
 app.put('/api/feedbacks/:id/candidate', async (req, res) => {
   try {
+    const sagaEnabled = await getCandidateSagaEnabled();
+    if (!sagaEnabled) {
+      return res.status(403).json({ error: 'This form is no longer accepting responses.' });
+    }
+
     const { performanceRating, experienceRating, comments } = req.body;
     const nowFormatted = new Date().toLocaleString('en-GB', {
       day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit',
@@ -1603,7 +1914,7 @@ app.put('/api/feedbacks/:id/marketing', async (req, res) => {
   try {
     const callerRole = req.headers['x-user-role'] || req.body.role;
     if (callerRole === 'marketing_tl') {
-      return res.status(403).json({ error: 'Marketing TL is not authorized to submit internal TSE reviews.' });
+      return res.status(403).json({ error: 'Marketing TL is not authorized to submit internal TE reviews.' });
     }
 
     const reviewData = req.body;
@@ -1793,15 +2104,15 @@ ${users.map(u => `  - ${u.name} (Role: ${u.role}, Dept: ${u.dept || 'Operations'
 • Total Tasks in Database: ${totalTasks}
   - Done: ${completedTasks} | Pending: ${pendingTasks} | Reschedule: ${rescheduleTasks} | Cancel: ${cancelTasks} | Not Possible: ${notPossibleTasks}
 • Tasks by Team: Team Mukesh: ${mukeshTasks} | Team Shivam: ${shivamTasks}
-• TSE Task Breakdown:
+• TE Task Breakdown:
 ${Object.entries(tseBreakdown).map(([name, s]) => `  - ${name}: Total ${s.total} (Done: ${s.done}, Pending: ${s.pending}, Other: ${s.other})`).join('\n')}
 • Feedback & Evaluations:
   - Total Sessions: ${totalFeedbacks} | Candidate Submitted: ${submittedFeedbacks} | Pending Candidate: ${pendingFeedbacks}
-  - Marketing TSE Reviews Completed: ${reviewedTseCount}
+  - Marketing TE Reviews Completed: ${reviewedTseCount}
 • Sample Recent Tasks:
-${tasks.slice(0, 15).map(t => `  - [${t.date}] Candidate: ${t.candidateName || 'N/A'} | TSE: ${t.techPerson} | Company: ${t.companyName || t.company} | Type: ${t.taskType} | Status: ${t.status}${t.remark ? ` | Remark: ${t.remark}` : ''}`).join('\n')}
+${tasks.slice(0, 15).map(t => `  - [${t.date}] Candidate: ${t.candidateName || 'N/A'} | TE: ${t.techPerson} | Company: ${t.companyName || t.company} | Type: ${t.taskType} | Status: ${t.status}${t.remark ? ` | Remark: ${t.remark}` : ''}`).join('\n')}
 • Sample Feedback Records:
-${feedbacks.slice(0, 10).map(f => `  - Candidate: ${f.candidateName} | TSE: ${f.techSupport} (${f.techSupportId}) | Recruiter: ${f.recruiterName} (${f.teamName}) | Submitted: ${f.candidateFeedback?.submitted ? 'YES (Rating: ' + (f.candidateFeedback.performanceRating || 5) + '/5)' : 'NO (Pending)'}`).join('\n')}
+${feedbacks.slice(0, 10).map(f => `  - Candidate: ${f.candidateName} | TE: ${f.techSupport} (${f.techSupportId}) | Recruiter: ${f.recruiterName} (${f.teamName}) | Submitted: ${f.candidateFeedback?.submitted ? 'YES (Rating: ' + (f.candidateFeedback.performanceRating || 5) + '/5)' : 'NO (Pending)'}`).join('\n')}
 ----------------------------------------------------------------------------------------`;
 
     const apiKey = process.env.VITE_GROQ_API_KEY || process.env.GROQ_API_KEY || '';
@@ -1904,6 +2215,298 @@ Operational Directives:
   } catch (err) {
     console.error('AI DB query error:', err);
     res.status(500).json({ error: err.message });
+  }
+});
+
+// ----------------- FEATURE FLAGS & MIRAGE SECURITY ENDPOINTS -----------------
+app.get('/api/feature-flags', async (req, res) => {
+  try {
+    const candidate_saga_enabled = await getCandidateSagaEnabled();
+    res.json({ candidate_saga_enabled });
+  } catch (err) {
+    res.json({ candidate_saga_enabled: true });
+  }
+});
+
+// Public read endpoint for Candidate Saga form validation
+app.get('/api/feedbacks/public/:id', async (req, res) => {
+  try {
+    const sagaEnabled = await getCandidateSagaEnabled();
+    if (!sagaEnabled) {
+      return res.status(404).json({ error: 'Not found' });
+    }
+    const fb = await Feedback.findOne({ id: req.params.id }).lean();
+    res.json({ enabled: true, feedback: fb || null });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Layer 1: Verify Secret Trigger via AI
+app.post('/api/mirage/verify-trigger', async (req, res) => {
+  try {
+    const { phrase } = req.body || {};
+    const actor = await resolveMirageActor(req);
+
+    // Non-authorized users or empty phrase: silently return matched:false so AI answers normally
+    if (!actor || !phrase || typeof phrase !== 'string') {
+      return res.json({ matched: false });
+    }
+
+    const rateKey = `trigger:${actor.id}:${req.ip}`;
+    const rl = checkMirageRateLimit(rateKey, 10, 5 * 60 * 1000);
+    if (!rl.allowed) {
+      return res.json({ matched: false });
+    }
+
+    const isValidTrigger = verifyMirageSecretHash(phrase, MIRAGE_TRIGGER_HASH);
+    if (!isValidTrigger) {
+      // Do NOT record normal AI conversation queries in audit logs; return matched:false cleanly
+      return res.json({ matched: false });
+    }
+
+    resetMirageRateLimit(rateKey);
+    const triggerNonce = crypto.randomBytes(24).toString('hex');
+    const expiresAt = Date.now() + 2 * 60 * 1000; // 2 mins to enter Layer 2 password
+    const triggerToken = signMiragePayload({
+      nonce: triggerNonce,
+      userId: actor.id,
+      role: actor.role,
+      exp: expiresAt,
+    });
+    mirageTriggerTokens.set(triggerToken, { userId: actor.id, expiresAt });
+
+    await writeMirageAudit({
+      actorId: actor.id,
+      actorName: actor.name,
+      actorRole: actor.role,
+      action: 'TRIGGER_VERIFIED',
+      success: true,
+      details: 'Layer 1 trigger verified for Mirage verification dialog.',
+      ip: req.ip,
+    });
+
+    res.json({ matched: true, triggerToken });
+  } catch (err) {
+    res.json({ matched: false });
+  }
+});
+
+// Layer 2: Verify Secondary Password & Unlock Mirage Session
+app.post('/api/mirage/unlock', async (req, res) => {
+  try {
+    const { triggerToken, password } = req.body || {};
+    const actor = await resolveMirageActor(req);
+
+    if (!actor) {
+      await writeMirageAudit({
+        actorId: String(req.headers['x-user-id'] || 'unknown'),
+        actorName: 'Unauthorized User',
+        actorRole: String(req.headers['x-user-role'] || 'unknown'),
+        action: 'UNLOCK_DENIED',
+        success: false,
+        details: 'Unauthorized role attempted to access Mirage.',
+        ip: req.ip,
+      });
+      return res.status(403).json({ error: 'Access denied. Mirage is restricted to authorized users only.' });
+    }
+
+    const rateKey = `unlock:${actor.id}:${req.ip}`;
+    const rl = checkMirageRateLimit(rateKey, 5, 5 * 60 * 1000);
+    if (!rl.allowed) {
+      await writeMirageAudit({
+        actorId: actor.id,
+        actorName: actor.name,
+        actorRole: actor.role,
+        action: 'UNLOCK_RATE_LIMITED',
+        success: false,
+        details: `Rate limit exceeded. Cooldown active (${rl.retryAfterSec}s).`,
+        ip: req.ip,
+      });
+      return res.status(429).json({
+        error: `Too many failed attempts. Try again in ${rl.retryAfterSec} seconds.`,
+      });
+    }
+
+    if (!password || !String(password).trim()) {
+      return res.status(400).json({ error: 'Please enter your secondary security password.' });
+    }
+
+    // Verify Layer 1 trigger token
+    const decodedTrigger = verifyMirageSignedToken(triggerToken);
+    if (
+      !decodedTrigger ||
+      decodedTrigger.userId !== actor.id ||
+      decodedTrigger.role !== actor.role ||
+      Date.now() > decodedTrigger.exp
+    ) {
+      return res.status(401).json({ error: 'Security verification session expired. Re-initiate trigger via AI.' });
+    }
+
+    const isValidPassword = verifyMirageSecretHash(String(password), MIRAGE_PASSWORD_HASH);
+    if (!isValidPassword) {
+      recordMirageFailure(rateKey, 5, 5 * 60 * 1000);
+      await writeMirageAudit({
+        actorId: actor.id,
+        actorName: actor.name,
+        actorRole: actor.role,
+        action: 'UNLOCK_FAILED',
+        success: false,
+        details: 'Incorrect secondary security password entered.',
+        ip: req.ip,
+      });
+      return res.status(401).json({ error: 'Access denied. Invalid secondary security password.' });
+    }
+
+    // Consume trigger token & reset failed counter
+    mirageTriggerTokens.delete(triggerToken);
+    resetMirageRateLimit(rateKey);
+
+    const now = Date.now();
+    const expiresAt = now + MIRAGE_SESSION_TTL_MS;
+    const mirageToken = signMiragePayload({
+      sid: crypto.randomBytes(16).toString('hex'),
+      userId: actor.id,
+      role: actor.role,
+      iat: now,
+      exp: expiresAt,
+    });
+
+    mirageActiveSessions.set(mirageToken, {
+      userId: actor.id,
+      name: actor.name,
+      role: actor.role,
+      lastActivity: now,
+      expiresAt,
+    });
+
+    await writeMirageAudit({
+      actorId: actor.id,
+      actorName: actor.name,
+      actorRole: actor.role,
+      action: 'UNLOCK_SUCCESS',
+      success: true,
+      details: 'Two-layer Mirage authentication succeeded.',
+      ip: req.ip,
+    });
+
+    const candidate_saga_enabled = await getCandidateSagaEnabled();
+
+    res.json({
+      unlocked: true,
+      mirageToken,
+      expiresAt,
+      ttlMs: MIRAGE_SESSION_TTL_MS,
+      candidate_saga_enabled,
+    });
+  } catch (err) {
+    res.status(500).json({ error: 'Security verification failed.' });
+  }
+});
+
+// Keep active Mirage session alive on authorized interaction
+app.post('/api/mirage/heartbeat', requireMirageSession, async (req, res) => {
+  const candidate_saga_enabled = await getCandidateSagaEnabled();
+  res.json({
+    unlocked: true,
+    expiresAt: req.mirageSession.expiresAt,
+    ttlMs: MIRAGE_SESSION_TTL_MS,
+    candidate_saga_enabled,
+  });
+});
+
+// Manually lock Mirage session (NEVER modifies candidate_saga_enabled!)
+app.post('/api/mirage/lock', async (req, res) => {
+  try {
+    const token = req.headers['x-mirage-token'] || req.body?.mirageToken;
+    const actor = await resolveMirageActor(req);
+    if (token) {
+      mirageActiveSessions.delete(token);
+      mirageRevokedTokens.add(token);
+    }
+    if (actor) {
+      await writeMirageAudit({
+        actorId: actor.id,
+        actorName: actor.name,
+        actorRole: actor.role,
+        action: 'MIRAGE_LOCKED',
+        success: true,
+        details: 'Mirage panel manually locked.',
+        ip: req.ip,
+      });
+    }
+    res.json({ locked: true });
+  } catch (err) {
+    res.json({ locked: true });
+  }
+});
+
+// Toggle Candidate Saga Global Feature Flag (Persistent + Real-Time Broadcast)
+app.put('/api/mirage/feature-flag', requireMirageSession, async (req, res) => {
+  try {
+    const { feature, enabled } = req.body || {};
+    if (feature && feature !== 'candidate_saga_enabled') {
+      return res.status(400).json({ error: 'Unsupported feature key.' });
+    }
+    if (typeof enabled !== 'boolean') {
+      return res.status(400).json({ error: 'Boolean enabled state is required.' });
+    }
+
+    const previousState = await getCandidateSagaEnabled();
+
+    await SystemConfig.findOneAndUpdate(
+      { key: 'candidate_saga_enabled' },
+      {
+        $set: {
+          key: 'candidate_saga_enabled',
+          value: enabled,
+          updatedById: req.mirageActor.id,
+          updatedByName: req.mirageActor.name,
+          updatedByRole: req.mirageActor.role,
+        },
+      },
+      { returnDocument: 'after', upsert: true }
+    );
+
+    _candidateSagaCache = { value: enabled, timestamp: Date.now() };
+    invalidateTasksCache();
+    invalidateFeedbacksCache();
+
+    await writeMirageAudit({
+      actorId: req.mirageActor.id,
+      actorName: req.mirageActor.name,
+      actorRole: req.mirageActor.role,
+      action: enabled ? 'CANDIDATE_SAGA_ENABLED' : 'CANDIDATE_SAGA_DISABLED',
+      previousState,
+      newState: enabled,
+      success: true,
+      details: `Candidate Saga globally switched ${enabled ? 'ON' : 'OFF'}. All data preserved.`,
+      ip: req.ip,
+    });
+
+    broadcastRealtime('FEATURE_FLAG_UPDATED', {
+      candidate_saga_enabled: enabled,
+      updatedAt: Date.now(),
+    });
+
+    res.json({
+      success: true,
+      candidate_saga_enabled: enabled,
+      previousState,
+      expiresAt: req.mirageSession.expiresAt,
+    });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to update global feature setting.' });
+  }
+});
+
+// View Mirage Security Audit Logs
+app.get('/api/mirage/audit-logs', requireMirageSession, async (req, res) => {
+  try {
+    const logs = await MirageAuditLog.find().sort({ createdAt: -1 }).limit(100).lean();
+    res.json(logs);
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to fetch audit logs.' });
   }
 });
 

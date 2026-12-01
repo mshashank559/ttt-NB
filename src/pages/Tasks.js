@@ -504,7 +504,7 @@ const CreateTaskModal = ({ open, onOpenChange }) => {
     );
   }, [users, form.teamId, initialTeam.id]);
 
-  // Real-Time TSE Availability Engine (Formula: existing_start < requested_end && existing_end > requested_start)
+  // Real-Time TE Availability Engine (Formula: existing_start < requested_end && existing_end > requested_start)
   const tseAvailabilityMap = useMemo(() => {
     if (form.taskType !== 'Interview' || !form.interviewDateTime) {
       const map = {};
@@ -591,7 +591,7 @@ const CreateTaskModal = ({ open, onOpenChange }) => {
 
     const formData = new FormData();
     validFiles.forEach(f => formData.append('files', f));
-    formData.append('uploadedBy', currentUser?.name || 'TSM');
+    formData.append('uploadedBy', currentUser?.name || 'TM');
 
     setIsUploading(true);
     let uploadedSuccessfully = false;
@@ -663,7 +663,7 @@ const CreateTaskModal = ({ open, onOpenChange }) => {
       const rating = fb?.candidateFeedback?.performanceRating || fb?.candidateFeedback?.experienceRating;
       return {
         date: t.date || t.dueDate,
-        techPerson: roleIsMarketing(currentRole) ? (t.techPersonId || 'TSE-ID') : t.techPerson,
+        techPerson: roleIsMarketing(currentRole) ? (t.techPersonId || 'TE-ID') : t.techPerson,
         companyName: t.companyName,
         status: t.status,
         rating,
@@ -671,7 +671,7 @@ const CreateTaskModal = ({ open, onOpenChange }) => {
     });
   }, [form.candidateName, tasks, feedbacks, currentRole]);
 
-  // Smart TSE Advisory Recommendations: Upper Management, Management, and TSM only
+  // Smart TE Advisory Recommendations: Upper Management, Management, and TM only
   const canViewTseAdvisory = ['tsm', 'management', 'upper_management'].includes(currentRole);
 
   const recommendations = useMemo(() => {
@@ -767,7 +767,7 @@ const CreateTaskModal = ({ open, onOpenChange }) => {
 
     // Availability validation guard
     if (form.taskType === 'Interview' && !isMarketingUser && form.assigneeId && !selectedTseAvailability.available && !allowTseOverride) {
-      toast.error('The selected TSE is occupied during this time window. Please select an available TSE or authorize emergency override.');
+      toast.error('The selected TE is occupied during this time window. Please select an available TE or authorize emergency override.');
       return;
     }
 
@@ -831,7 +831,7 @@ const CreateTaskModal = ({ open, onOpenChange }) => {
           </div>
           <DialogDescription className="text-slate-500 text-xs">
             {isExternalUser
-              ? 'External task created by Manpatel. Will be automatically routed to TSM for TSE assignment.'
+              ? 'External task created by Manpatel. Will be automatically routed to TM for TE assignment.'
               : isMarketingUser
               ? `Create task under ${initialTeam.name} (${initialTeam.leadName}). All Senior Recruiters mapped dynamically from DB.`
               : 'Assign candidate task with Marketing Team Lead ownership & designated Tech Support Engineer.'}
@@ -847,7 +847,7 @@ const CreateTaskModal = ({ open, onOpenChange }) => {
                 </div>
                 <div>
                   <div className="text-xs font-bold text-teal-950">External Task Creator: Manpatel</div>
-                  <div className="text-[11px] text-teal-700 font-medium">Automatic Routing: Enters TSM Task Queue for TSE Assignment</div>
+                  <div className="text-[11px] text-teal-700 font-medium">Automatic Routing: Enters TM Task Queue for TE Assignment</div>
                 </div>
               </div>
               <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-teal-100 text-teal-800 border border-teal-300">
@@ -1050,11 +1050,11 @@ const CreateTaskModal = ({ open, onOpenChange }) => {
             </div>
           )}
 
-          {/* Tech Person (TSE) - Only visible when NOT Marketing TL / SR and NOT External User */}
+          {/* Tech Person (TE) - Only visible when NOT Marketing TL / SR and NOT External User */}
           {!isMarketingUser && !isExternalUser && (
             <div className="space-y-1.5">
               <div className="flex items-center justify-between">
-                <label className="text-xs font-semibold text-slate-600 uppercase tracking-wider">Tech Person (TSE)</label>
+                <label className="text-xs font-semibold text-slate-600 uppercase tracking-wider">Tech Person (TE)</label>
                 {selectedTseAvailability && (
                   <span className={`text-[10px] font-bold px-1.5 py-0.2 rounded-full border ${
                     selectedTseAvailability.available
@@ -1067,7 +1067,7 @@ const CreateTaskModal = ({ open, onOpenChange }) => {
               </div>
               <Select value={form.assigneeId} onValueChange={v => setForm(prev => ({ ...prev, assigneeId: v }))}>
                 <SelectTrigger data-testid="task-form-assignee" className="bg-slate-50 border-slate-300 text-slate-900 focus:bg-white">
-                  <SelectValue placeholder="Select TSE" />
+                  <SelectValue placeholder="Select TE" />
                 </SelectTrigger>
                 <SelectContent className="bg-white border-slate-200 text-slate-900 max-h-56">
                   {tseUsers.map(u => {
@@ -1076,8 +1076,8 @@ const CreateTaskModal = ({ open, onOpenChange }) => {
                     const avail = tseAvailabilityMap[u.id];
                     const isOccupied = avail && !avail.available;
                     const displayName = canViewRealName && realName && realName.toLowerCase() !== codeName.toLowerCase()
-                      ? `${codeName} (${realName})${u.role === 'tsm' ? ' [TSM]' : ''}`
-                      : (u.role === 'tsm' ? `${codeName} [TSM]` : codeName);
+                      ? `${codeName} (${realName})${u.role === 'tsm' ? ' [TM]' : ''}`
+                      : (u.role === 'tsm' ? `${codeName} [TM]` : codeName);
 
                     return (
                       <SelectItem key={u.id} value={u.id} disabled={isOccupied && !allowTseOverride}>
@@ -1150,7 +1150,7 @@ const CreateTaskModal = ({ open, onOpenChange }) => {
                   <div key={idx} className="flex items-center justify-between text-xs bg-white p-2 rounded-lg border border-slate-200 shadow-2xs">
                     <div>
                       <span className="font-semibold text-slate-900">{h.companyName}</span>
-                      <span className="text-slate-500"> · {h.date} · TSE: </span>
+                      <span className="text-slate-500"> · {h.date} · TE: </span>
                       <span className="font-medium text-blue-700">{h.techPerson}</span>
                     </div>
                     <div>
@@ -1170,13 +1170,13 @@ const CreateTaskModal = ({ open, onOpenChange }) => {
             </div>
           )}
 
-          {/* Smart TSE Advisory Recommendations: Upper Management, Management, and TSM */}
+          {/* Smart TE Advisory Recommendations: Upper Management, Management, and TM */}
           {recommendations.length > 0 && canViewTseAdvisory && (
             <div className="md:col-span-2 p-3 bg-gradient-to-r from-blue-50/70 via-indigo-50/40 to-amber-50/70 border border-blue-200 rounded-2xl space-y-2.5 shadow-2xs" data-testid="tse-advisory-panel">
               <div className="flex items-center justify-between gap-2 flex-wrap">
                 <div className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
                   <Sparkles size={14} className="text-amber-500 fill-amber-500 shrink-0" />
-                  <span>Smart TSE Advisory Recommendation</span>
+                  <span>Smart TE Advisory Recommendation</span>
                   <span className="text-[10px] font-bold text-blue-700 bg-blue-100/80 px-2 py-0.5 rounded-full border border-blue-200">
                     Ranked by Capacity & Feedback
                   </span>
@@ -1204,7 +1204,7 @@ const CreateTaskModal = ({ open, onOpenChange }) => {
                     >
                       <div className="flex items-start justify-between gap-3">
                         <div className="flex-1 min-w-0 space-y-1">
-                          {/* TOP: Code Name + Real Name (Upper Mgmt / Mgmt / TSM) + Official ID + Badges */}
+                          {/* TOP: Code Name + Real Name (Upper Mgmt / Mgmt / TM) + Official ID + Badges */}
                           <div className="flex items-center gap-2 flex-wrap">
                             <span className="font-bold text-slate-900 text-xs">
                               {rec.codeName}
@@ -1834,7 +1834,7 @@ const EditTaskModal = ({ task, open, onOpenChange }) => {
                 </div>
                 <div>
                   <div className="text-xs font-bold text-teal-950">External Client Workflow (Manpatel)</div>
-                  <div className="text-[11px] text-teal-700 font-medium">External pipeline task routed directly to TSM queue</div>
+                  <div className="text-[11px] text-teal-700 font-medium">External pipeline task routed directly to TM queue</div>
                 </div>
               </div>
               <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-teal-100 text-teal-800 border border-teal-300">
@@ -2088,21 +2088,21 @@ const EditTaskModal = ({ task, open, onOpenChange }) => {
             />
           </div>
 
-          {/* Tech Person (TSE) - Only if TSM / Management */}
+          {/* Tech Person (TE) - Only if TM / Management */}
           {canAssignTse && (
             <div className="md:col-span-2 space-y-1.5">
-              <label className="text-xs font-semibold text-slate-600 uppercase tracking-wider">Tech Person (TSE)</label>
+              <label className="text-xs font-semibold text-slate-600 uppercase tracking-wider">Tech Person (TE)</label>
               <Select value={form.assigneeId} onValueChange={v => setForm(prev => ({ ...prev, assigneeId: v }))}>
                 <SelectTrigger data-testid="edit-task-form-assignee" className="bg-slate-50 border-slate-300 text-slate-900 focus:bg-white text-xs">
-                  <SelectValue placeholder="Select TSE" />
+                  <SelectValue placeholder="Select TE" />
                 </SelectTrigger>
                 <SelectContent className="bg-white border-slate-200 text-slate-900 max-h-56">
                   {tseUsers.map(u => {
                     const codeName = u.codeName || u.name;
                     const realName = getTseRealName(u.name) || getTseRealName(u.id);
                     const displayName = canViewRealName && realName && realName.toLowerCase() !== codeName.toLowerCase()
-                      ? `${codeName} (${realName})${u.role === 'tsm' ? ' [TSM]' : ''}`
-                      : (u.role === 'tsm' ? `${codeName} [TSM]` : codeName);
+                      ? `${codeName} (${realName})${u.role === 'tsm' ? ' [TM]' : ''}`
+                      : (u.role === 'tsm' ? `${codeName} [TM]` : codeName);
 
                     return (
                       <SelectItem key={u.id} value={u.id}>
@@ -2213,7 +2213,7 @@ const EditTaskModal = ({ task, open, onOpenChange }) => {
 };
 
 const TaskDrawer = ({ task, onClose }) => {
-  const { tasks, users, reassignTask, changeTaskStatus, assignMarketingSr, currentRole, currentUser, updateInterviewOutcome, unassignTask, deleteTask, updateTask } = useApp();
+  const { tasks, users, reassignTask, changeTaskStatus, assignMarketingSr, currentRole, currentUser, updateInterviewOutcome, unassignTask, deleteTask, updateTask, candidateSagaEnabled } = useApp();
   const canViewRealName = ['tsm', 'management', 'upper_management'].includes(currentRole);
   const assignee = users.find(u => u.id === task?.assigneeId);
   const creator = users.find(u => u.id === task?.createdById);
@@ -2223,7 +2223,7 @@ const TaskDrawer = ({ task, onClose }) => {
   const [completionRemark, setCompletionRemark] = useState(task?.completionRemark || task?.remark || '');
   const [selectedStatus, setSelectedStatus] = useState(task?.status || 'Pending');
 
-  // Candidate TSE Work History memo for TSM / Management
+  // Candidate TE Work History memo for TM / Management
   const candidateTseHistory = useMemo(() => {
     if (!task?.candidateName) return [];
     const targetName = task.candidateName.toLowerCase().trim();
@@ -2267,7 +2267,7 @@ const TaskDrawer = ({ task, onClose }) => {
 
   const handleCopyFeedbackLink = (t) => {
     if (['tsm', 'tse'].includes(currentRole)) {
-      toast.error('TSM is not authorized to generate Candidate feedback links.');
+      toast.error('TM is not authorized to generate Candidate feedback links.');
       return;
     }
     const origin = window.location.origin;
@@ -2275,7 +2275,7 @@ const TaskDrawer = ({ task, onClose }) => {
     const isExt = Boolean(t.isExternal || t.taskSource === 'external' || t.taskClassification === 'External');
     const recruiter = isExt ? (t.externalCreator || 'Manpatel') : (t.assignedSrName || t.recruiterName || 'Marketing SR');
 
-    // Authoritative TSE lookup
+    // Authoritative TE lookup
     const assigneeUser = (users || []).find(u => u.id === t.assigneeId || u.empId === t.assigneeId || u.tttNbId === t.assigneeId) ||
                          (users || []).find(u => u.name?.toLowerCase() === (t.techPerson || '').toLowerCase());
     const tseCodeName = assigneeUser?.codeName || assigneeUser?.name || t.techPerson || 'Technical Support';
@@ -2303,7 +2303,7 @@ const TaskDrawer = ({ task, onClose }) => {
     if (isExt) {
       toast.success(`External Unbranded Feedback Link generated & copied for ${t.candidateName || 'Candidate'}!`);
     } else {
-      toast.success(`Feedback Link generated & copied! Recruiter: ${recruiter} • TSE: ${tseCodeName} (${officialTseId}) • Role: ${jobRole}`);
+      toast.success(`Feedback Link generated & copied! Recruiter: ${recruiter} • TE: ${tseCodeName} (${officialTseId}) • Role: ${jobRole}`);
     }
   };
 
@@ -2387,7 +2387,7 @@ const TaskDrawer = ({ task, onClose }) => {
             const isTechRole = currentRole === 'tsm' || currentRole === 'tse';
             const canChangeSr = currentRole === 'marketing_tl' || currentRole === 'management' || currentRole === 'upper_management';
 
-            // If user is TSM or TSE and SR is assigned -> Show LOCKED view!
+            // If user is TM or TE and SR is assigned -> Show LOCKED view!
             if (isTechRole && isAssigned) {
               return (
                 <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
@@ -2412,14 +2412,14 @@ const TaskDrawer = ({ task, onClose }) => {
                       </div>
                     </div>
                     <span className="text-[10px] font-medium px-2 py-0.5 rounded bg-slate-100 text-slate-500 flex items-center gap-1">
-                      <Lock size={10} /> Read-only for {currentRole === 'tsm' ? 'TSM' : 'TSE'}
+                      <Lock size={10} /> Read-only for {currentRole === 'tsm' ? 'TM' : 'TE'}
                     </span>
                   </div>
                 </div>
               );
             }
 
-            // If user is TSM or TSE and NOT assigned
+            // If user is TM or TE and NOT assigned
             if (isTechRole && !isAssigned) {
               return (
                 <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
@@ -2502,11 +2502,11 @@ const TaskDrawer = ({ task, onClose }) => {
             </div>
             <div>
               <div className="text-[11px] uppercase tracking-wider text-slate-500 font-semibold mb-1 flex items-center gap-1.5">
-                <UserRound size={12} className="text-blue-600" /> {roleIsMarketing(currentRole) ? 'Tech ID' : 'Tech Person (TSE)'}
+                <UserRound size={12} className="text-blue-600" /> {roleIsMarketing(currentRole) ? 'Tech ID' : 'Tech Person (TE)'}
               </div>
               <div className="text-sm font-semibold text-slate-900">
                 {roleIsMarketing(currentRole)
-                  ? (assignee?.empId || assignee?.tttNbId || task.techPersonId || task.assigneeId || 'TSE-ID')
+                  ? (assignee?.empId || assignee?.tttNbId || task.techPersonId || task.assigneeId || 'TE-ID')
                   : (() => {
                       const isUnassigned = (!task.assigneeId || task.assigneeId === 'Unassigned') &&
                         (!task.techPerson || task.techPerson === 'Unassigned' || task.techPerson === 'Code Name Unassigned') &&
@@ -2520,7 +2520,7 @@ const TaskDrawer = ({ task, onClose }) => {
                         (task.techPerson && task.techPerson !== 'Unassigned' && task.techPerson !== 'Code Name Unassigned' ? getTseCodeName(task.techPerson) : '') ||
                         (assignee?.name ? getTseCodeName(assignee.name) : '') ||
                         task.techPerson ||
-                        'TSE';
+                        'TE';
                       const rName = getTseRealName(cName) ||
                         getTseRealName(task.techPerson) ||
                         getTseRealName(assignee?.name) ||
@@ -2585,7 +2585,7 @@ const TaskDrawer = ({ task, onClose }) => {
                 <UserRound size={12} className="text-blue-600" /> Created By
               </div>
               <div className="text-sm font-semibold text-slate-900">
-                {roleIsMarketing(currentRole) ? (creator?.empId || creator?.tttNbId || 'TSM-ID') : (creator?.name || 'TSM')}
+                {roleIsMarketing(currentRole) ? (creator?.empId || creator?.tttNbId || 'TM-ID') : (creator?.name || 'TM')}
               </div>
             </div>
 
@@ -2650,17 +2650,17 @@ const TaskDrawer = ({ task, onClose }) => {
             </div>
           )}
 
-          {/* Step 4: TSE Completion Remarks (Visible to all) */}
+          {/* Step 4: TE Completion Remarks (Visible to all) */}
           {task.completionRemark && (
             <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200">
               <div className="text-xs font-bold text-emerald-900 flex items-center gap-1.5 mb-1">
-                <CheckCircle2 size={13} className="text-emerald-600" /> TSE Completion Remarks (Visible to all)
+                <CheckCircle2 size={13} className="text-emerald-600" /> TE Completion Remarks (Visible to all)
               </div>
               <p className="text-xs text-emerald-950 font-medium leading-relaxed">{task.completionRemark}</p>
             </div>
           )}
 
-          {/* Candidate TSE Work History Box (TSM, Upper Management, Management only) */}
+          {/* Candidate TE Work History Box (TM, Upper Management, Management only) */}
           {canViewRealName && task?.candidateName && (
             <div className="rounded-xl border border-blue-200 bg-gradient-to-b from-blue-50/50 via-slate-50/30 to-white p-3.5 space-y-2.5 shadow-2xs">
               <div className="flex items-center justify-between">
@@ -2670,31 +2670,31 @@ const TaskDrawer = ({ task, onClose }) => {
                   </div>
                   <div>
                     <div className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
-                      <span>Candidate TSE Work History</span>
+                      <span>Candidate TE Work History</span>
                       <span className="text-[10px] font-semibold text-blue-700 bg-blue-50 border border-blue-200 px-1.5 py-0.2 rounded-full">
                         {candidateTseHistory.length}
                       </span>
                     </div>
                     <div className="text-[10px] text-slate-500 font-medium">
-                      All TSEs assigned to <span className="text-slate-800 font-semibold">{task.candidateName}</span>
+                      All TEs assigned to <span className="text-slate-800 font-semibold">{task.candidateName}</span>
                     </div>
                   </div>
                 </div>
                 <span className="text-[9px] uppercase tracking-wider font-extrabold text-blue-700 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded-full">
-                  TSM / Mgmt Roster
+                  TM / Mgmt Roster
                 </span>
               </div>
 
               {candidateTseHistory.length === 0 ? (
                 <div className="p-2.5 rounded-lg bg-white border border-dashed border-slate-200 text-center text-xs text-slate-500">
-                  No prior TSE assignment records found for this candidate.
+                  No prior TE assignment records found for this candidate.
                 </div>
               ) : (
                 <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white">
                   <table className="w-full text-left text-xs border-collapse">
                     <thead>
                       <tr className="bg-slate-50 text-[10px] font-bold text-slate-500 uppercase tracking-wider border-b border-slate-200">
-                        <th className="py-2 px-2.5">Assigned TSE</th>
+                        <th className="py-2 px-2.5">Assigned TE</th>
                         <th className="py-2 px-2.5">Date</th>
                         <th className="py-2 px-2.5">Company</th>
                         <th className="py-2 px-2.5 text-right">Status</th>
@@ -2708,7 +2708,7 @@ const TaskDrawer = ({ task, onClose }) => {
                           (item.techPerson && item.techPerson !== 'Unassigned' && item.techPerson !== 'Code Name Unassigned' ? getTseCodeName(item.techPerson) : '') ||
                           (assigneeObj?.name ? getTseCodeName(assigneeObj.name) : '') ||
                           item.techPerson ||
-                          'TSE';
+                          'TE';
                         const rName = getTseRealName(cName) ||
                           getTseRealName(item.techPerson) ||
                           getTseRealName(assigneeObj?.name) ||
@@ -2716,7 +2716,7 @@ const TaskDrawer = ({ task, onClose }) => {
                           (assigneeObj?.role === 'tse' ? assigneeObj.name : '');
                         const tseId = item.assigneeId?.startsWith('TSE-NB') 
                           ? item.assigneeId 
-                          : (assigneeObj?.empId || assigneeObj?.tttNbId || getTseId(cName, item) || 'TSE-ID');
+                          : (assigneeObj?.empId || assigneeObj?.tttNbId || getTseId(cName, item) || 'TE-ID');
                         const itemDate = item.date || item.dueDate || (item.interviewDateTime ? item.interviewDateTime.slice(0, 10) : '—');
                         const comp = item.companyName || item.company || '—';
 
@@ -2762,50 +2762,52 @@ const TaskDrawer = ({ task, onClose }) => {
             </div>
           )}
 
-          {/* Step 5: Automatically Enable Feedback Form Generation (Marketing SR / TL only) */}
-          {['tsm', 'tse'].includes(currentRole) ? (
-            <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600 flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Sparkles size={14} className="text-blue-500" />
-                <span className="font-semibold text-slate-800">Candidate Feedback Form</span>
-              </div>
-              <span className="text-[11px] font-semibold text-slate-500 bg-slate-100 px-2.5 py-0.5 rounded-md border border-slate-200">
-                Managed by Marketing SR / TL
-              </span>
-            </div>
-          ) : task.status === 'Done' ? (
-            <div className="p-4 rounded-xl bg-gradient-to-r from-emerald-50 via-teal-50 to-emerald-100 border border-emerald-300 shadow-sm space-y-2">
-              <div className="flex items-center justify-between">
-                <div className="text-xs font-bold text-emerald-950 flex items-center gap-1.5">
-                  <Sparkles size={14} className="text-emerald-600" />
-                  <span>Candidate Feedback Form Generation</span>
+          {/* Step 5: Automatically Enable Feedback Form Generation (only when Candidate Saga enabled) */}
+          {candidateSagaEnabled && (
+            ['tsm', 'tse'].includes(currentRole) ? (
+              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600 flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <Sparkles size={14} className="text-blue-500" />
+                  <span className="font-semibold text-slate-800">Candidate Feedback Form</span>
                 </div>
-                <span className="px-2 py-0.5 rounded-full bg-emerald-600 text-white text-[10px] font-black uppercase">
-                  Ready
+                <span className="text-[11px] font-semibold text-slate-500 bg-slate-100 px-2.5 py-0.5 rounded-md border border-slate-200">
+                  Managed by Marketing SR / TL
                 </span>
               </div>
-              <p className="text-xs text-emerald-800">
-                Task is marked Done. {task.assignedSrName ? `Assigned SR (${task.assignedSrName})` : 'Assigned Senior Recruiter'} can now generate and share the candidate feedback link.
-              </p>
-              <button
-                type="button"
-                data-testid="generate-feedback-link-btn"
-                onClick={() => handleCopyFeedbackLink(task)}
-                className="w-full h-9 rounded-lg bg-emerald-600 hover:bg-emerald-700 active:scale-[0.99] text-white text-xs font-bold flex items-center justify-center gap-2 shadow-xs cursor-pointer transition-all"
-              >
-                <Sparkles size={13} /> Generate &amp; Copy Candidate Feedback Link
-              </button>
-            </div>
-          ) : (
-            <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-500 flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Clock size={14} className="text-slate-400" />
-                <span>Candidate Feedback Link</span>
+            ) : task.status === 'Done' ? (
+              <div className="p-4 rounded-xl bg-gradient-to-r from-emerald-50 via-teal-50 to-emerald-100 border border-emerald-300 shadow-sm space-y-2">
+                <div className="flex items-center justify-between">
+                  <div className="text-xs font-bold text-emerald-950 flex items-center gap-1.5">
+                    <Sparkles size={14} className="text-emerald-600" />
+                    <span>Candidate Feedback Form Generation</span>
+                  </div>
+                  <span className="px-2 py-0.5 rounded-full bg-emerald-600 text-white text-[10px] font-black uppercase">
+                    Ready
+                  </span>
+                </div>
+                <p className="text-xs text-emerald-800">
+                  Task is marked Done. {task.assignedSrName ? `Assigned SR (${task.assignedSrName})` : 'Assigned Senior Recruiter'} can now generate and share the candidate feedback link.
+                </p>
+                <button
+                  type="button"
+                  data-testid="generate-feedback-link-btn"
+                  onClick={() => handleCopyFeedbackLink(task)}
+                  className="w-full h-9 rounded-lg bg-emerald-600 hover:bg-emerald-700 active:scale-[0.99] text-white text-xs font-bold flex items-center justify-center gap-2 shadow-xs cursor-pointer transition-all"
+                >
+                  <Sparkles size={13} /> Generate &amp; Copy Candidate Feedback Link
+                </button>
               </div>
-              <span className="text-[11px] font-semibold text-slate-400 bg-slate-200/60 px-2 py-0.5 rounded-md">
-                Locked (Unlocks when TSE marks Done)
-              </span>
-            </div>
+            ) : (
+              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-500 flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <Clock size={14} className="text-slate-400" />
+                  <span>Candidate Feedback Link</span>
+                </div>
+                <span className="text-[11px] font-semibold text-slate-400 bg-slate-200/60 px-2 py-0.5 rounded-md">
+                  Locked (Unlocks when TE marks Done)
+                </span>
+              </div>
+            )
           )}
 
           {/* Description */}
@@ -2857,14 +2859,14 @@ const TaskDrawer = ({ task, onClose }) => {
 
                   return (
                     <div>
-                      <label className="text-xs text-slate-600 font-semibold">Reassign TSE</label>
+                      <label className="text-xs text-slate-600 font-semibold">Reassign TE</label>
                       <Select
                         value={task.assigneeId}
                         onValueChange={v => {
                           if (isIv && ivDateTime) {
                             const chk = checkTseAvailability(v, ivDateTime, task.duration, tasks, task.id);
                             if (!chk.available) {
-                              toast.error(`Cannot assign: TSE is occupied in ${chk.conflicts[0]?.timeWindowFormatted || 'another interview'}`);
+                              toast.error(`Cannot assign: TE is occupied in ${chk.conflicts[0]?.timeWindowFormatted || 'another interview'}`);
                               return;
                             }
                           }
@@ -2916,7 +2918,7 @@ const TaskDrawer = ({ task, onClose }) => {
               {(selectedStatus !== 'Pending' || task.status !== 'Pending') && (
                 <div className="pt-2 border-t border-slate-200">
                   <label className="text-xs font-semibold text-slate-700 flex items-center justify-between">
-                    <span>TSE Completion Remarks</span>
+                    <span>TE Completion Remarks</span>
                     <span className="text-[10px] text-slate-500">Visible to all</span>
                   </label>
                   <div className="mt-1.5 flex gap-2">
@@ -2949,12 +2951,12 @@ const TaskDrawer = ({ task, onClose }) => {
             </div>
           )}
 
-          {/* Milestone 6: Marketing TL & TSM Interview Outcome Selection (ONLY visible when status is Done) */}
+          {/* Milestone 6: Marketing TL & TM Interview Outcome Selection (ONLY visible when status is Done) */}
           {(task.status === 'Done' || selectedStatus === 'Done') && (currentRole === 'marketing_tl' || currentRole === 'tsm' || currentRole === 'management' || currentRole === 'upper_management') && (
             <div className="p-4 rounded-xl bg-purple-50/70 border border-purple-200">
               <label className="text-xs text-purple-900 font-bold block mb-1.5 flex items-center justify-between">
                 <span>🎯 Interview Outcome Decision</span>
-                <span className="text-[10px] text-purple-600 font-normal">Marketing TL &amp; TSM</span>
+                <span className="text-[10px] text-purple-600 font-normal">Marketing TL &amp; TM</span>
               </label>
               <Select
                 value={task.interviewOutcome || ''}
@@ -3051,7 +3053,7 @@ const TaskDrawer = ({ task, onClose }) => {
                     className="flex-1 h-9 rounded-lg border border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100 text-xs font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
                   >
                     <UserMinus size={14} />
-                    <span>Unassign TSE</span>
+                    <span>Unassign TE</span>
                   </button>
                 )}
                 {canDeleteDrawerTask && (
@@ -3125,7 +3127,7 @@ const AttachmentViewerModal = ({ task, open, onOpenChange }) => {
                         {fileName}
                       </div>
                       <div className="text-[10px] text-slate-500 mt-0.5">
-                        {(att.size / 1024).toFixed(1)} KB · {att.uploadedAt ? new Date(att.uploadedAt).toLocaleDateString() : 'Attached'} · By {att.uploadedBy || 'TSM'}
+                        {(att.size / 1024).toFixed(1)} KB · {att.uploadedAt ? new Date(att.uploadedAt).toLocaleDateString() : 'Attached'} · By {att.uploadedBy || 'TM'}
                       </div>
                     </div>
                   </div>
@@ -3245,7 +3247,7 @@ const DeleteTaskModal = ({ task, open, onOpenChange, onConfirm }) => {
 };
 
 export default function Tasks() {
-  const { tasks, users, feedbacks, currentRole, currentUser, reassignTask, deleteTask, unassignTask } = useApp();
+  const { tasks, users, feedbacks, currentRole, currentUser, reassignTask, deleteTask, unassignTask, candidateSagaEnabled } = useApp();
   const navigate = useNavigate();
   const location = useLocation();
   const [filters, setFilters] = useState({
@@ -3523,7 +3525,7 @@ export default function Tasks() {
         title={currentRole === 'tse' ? 'My Tasks' : currentRole === 'external_user' ? 'External Tasks' : 'Tasks'}
         subtitle={
           currentRole === 'tse'
-            ? 'Your personal task queue — update status to keep your TSM informed.'
+            ? 'Your personal task queue — update status to keep your TM informed.'
             : currentRole === 'external_user'
             ? 'All external candidate tasks submitted for technical evaluation.'
             : 'All active work across your team from Task Sheet.'
@@ -3585,8 +3587,8 @@ export default function Tasks() {
             />
           </div>
 
-          {/* Marketing TL / Team Filter for Upper Management, Management, TSM, and other roles */}
-          {/* Marketing TL / Team Filter - Hidden for TSE and External User */}
+          {/* Marketing TL / Team Filter for Upper Management, Management, TM, and other roles */}
+          {/* Marketing TL / Team Filter - Hidden for TE and External User */}
           {currentRole !== 'tse' && currentRole !== 'external_user' && (
             <Select
               value={filters.team}
@@ -3707,8 +3709,8 @@ export default function Tasks() {
                   <th className="py-3 px-4 font-semibold">Status / Outcome</th>
                   <th className="py-3 px-3 font-semibold">Attachments</th>
                   <th className="py-3 px-4 font-semibold">Comment</th>
-                  <th className="py-3 px-4 font-semibold">Candidate Feedback</th>
-                  <th className="py-3 px-4 font-semibold text-right">{currentRole === 'external_user' ? 'Assignment Status' : 'Assign TSE'}</th>
+                  {candidateSagaEnabled && <th className="py-3 px-4 font-semibold">Candidate Feedback</th>}
+                  <th className="py-3 px-4 font-semibold text-right">{currentRole === 'external_user' ? 'Assignment Status' : 'Assign TE'}</th>
                   {(canManageTasks || canEditTask || currentRole !== 'tse') && <th className="py-3 px-3 font-semibold text-right">Actions</th>}
                 </tr>
               </thead>
@@ -3732,7 +3734,7 @@ export default function Tasks() {
                       (t.techPerson && t.techPerson !== 'Unassigned' && t.techPerson !== 'Code Name Unassigned' ? getTseCodeName(t.techPerson) : '') ||
                       (a?.name ? getTseCodeName(a.name) : '') ||
                       t.techPerson ||
-                      'TSE';
+                      'TE';
 
                     realName = getTseRealName(codeName) ||
                       getTseRealName(t.techPerson) ||
@@ -3742,11 +3744,11 @@ export default function Tasks() {
                   }
 
                   const techName = isUnassigned
-                    ? (currentRole === 'external_user' ? 'Pending TSM Assignment' : 'Unassigned')
+                    ? (currentRole === 'external_user' ? 'Pending TM Assignment' : 'Unassigned')
                     : (isMarketingTl
                       ? codeName
                       : (isMarketing
-                        ? (a?.empId || a?.tttNbId || t.techPersonId || t.assigneeId || 'TSE-ID')
+                        ? (a?.empId || a?.tttNbId || t.techPersonId || t.assigneeId || 'TE-ID')
                         : currentRole === 'external_user'
                         ? 'Assigned Technical Engineer'
                         : codeName));
@@ -3932,7 +3934,7 @@ export default function Tasks() {
                       </td>
 
                       {/* Candidate Feedback */}
-                      {(() => {
+                      {candidateSagaEnabled && (() => {
                         const fb = (feedbacks || []).find(f => f.taskId === t.id || (t.candidateName && (f.candidateName || '').toLowerCase() === t.candidateName.toLowerCase()));
                         const closingComment = fb?.candidateFeedback?.closingComment || fb?.candidateClosingComment || fb?.candidateFeedback?.additionalFeedback;
                         return (
@@ -3948,7 +3950,7 @@ export default function Tasks() {
                         );
                       })()}
 
-                      {/* Assign TSE Dropdown with Dynamic Availability & Occupancy Check */}
+                      {/* Assign TE Dropdown with Dynamic Availability & Occupancy Check */}
                       <td className="py-3 px-4 text-right whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
                         <div className="flex items-center justify-end">
                           {canAssignTse ? (() => {
@@ -3965,7 +3967,7 @@ export default function Tasks() {
                                     if (isIv && ivDateTime) {
                                       const chk = checkTseAvailability(val, ivDateTime, t.duration, tasks, t.id);
                                       if (!chk.available) {
-                                        toast.error(`Cannot assign: TSE is occupied in ${chk.conflicts[0]?.timeWindowFormatted || 'another interview'}`);
+                                        toast.error(`Cannot assign: TE is occupied in ${chk.conflicts[0]?.timeWindowFormatted || 'another interview'}`);
                                         return;
                                       }
                                     }
@@ -3982,7 +3984,7 @@ export default function Tasks() {
                                 <SelectContent className="bg-white border-slate-200 text-slate-900 max-h-64 min-w-[300px] z-50 shadow-xl rounded-xl">
                                   {canManageTasks && t.assigneeId && (
                                     <SelectItem value="UNASSIGN_TASK" className="text-amber-700 font-bold text-xs bg-amber-50/70 mb-1 border-b border-amber-200 rounded-lg">
-                                      ⚠️ Unassign TSE
+                                      ⚠️ Unassign TE
                                     </SelectItem>
                                   )}
                                   {tseUsers.map(u => {
@@ -4013,7 +4015,7 @@ export default function Tasks() {
                                             )}
                                             {u.role === 'tsm' && (
                                               <span className="text-[9px] font-extrabold uppercase px-1.5 py-0.2 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200">
-                                                TSM
+                                                TM
                                               </span>
                                             )}
                                           </div>
@@ -4060,7 +4062,7 @@ export default function Tasks() {
                             {canManageTasks && t.assigneeId && (
                               <button
                                 type="button"
-                                title="Unassign TSE from this task"
+                                title="Unassign TE from this task"
                                 data-testid={`btn-unassign-task-${t.id}`}
                                 onClick={() => unassignTask(t.id)}
                                 className="p-1.5 rounded-lg text-slate-400 hover:text-amber-600 hover:bg-amber-50 transition-colors cursor-pointer"

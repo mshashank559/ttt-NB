@@ -15,16 +15,20 @@ import Team from './pages/Team';
 import { Reports, Users as UsersPage, Settings, Profile, Preferences } from './pages/MiscPages';
 import CandidateSaga from './pages/CandidateSaga';
 import FeedbackPage from './pages/FeedbackPage';
+import MiragePage from './pages/MiragePage';
 import { permissionsByRole } from './data/mockData';
 import './App.css';
 
 const RequireAuth = ({ children, module }) => {
-  const { currentRole } = useApp();
+  const { currentRole, candidateSagaEnabled } = useApp();
   const navigate = useNavigate();
   useEffect(() => {
     if (!currentRole) navigate('/login', { replace: true });
   }, [currentRole, navigate]);
   if (!currentRole) return null;
+  if (!candidateSagaEnabled && currentRole === 'external_user' && module === 'feedback') {
+    return <Navigate to="/dashboard" replace />;
+  }
   if (module && !permissionsByRole[currentRole].includes(module)) {
     return <Navigate to="/dashboard" replace />;
   }
@@ -71,6 +75,7 @@ function App() {
             <Route path="/settings" element={<Shell module="settings"><Settings /></Shell>} />
             <Route path="/profile" element={<Shell module="profile"><Profile /></Shell>} />
             <Route path="/preferences" element={<Shell module="profile"><Preferences /></Shell>} />
+            <Route path="/mirage" element={<Shell><MiragePage /></Shell>} />
             <Route path="/candidate-saga" element={<CandidateSaga />} />
             <Route path="*" element={<Root />} />
           </Routes>

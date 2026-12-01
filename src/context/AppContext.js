@@ -207,6 +207,30 @@ export const AppProvider = ({ children }) => {
   const pollCountRef = useRef(0);
   const syncBusRef = useRef(null);
   const recentlyUpdatedTaskMap = useRef(new Map());
+  const recentlyUpdatedUserMap = useRef(new Map());
+
+  // Global Authoritative Feature Flag: Candidate Saga (backend is source of truth)
+  const [candidateSagaEnabled, setCandidateSagaEnabled] = useState(true);
+  const [featureFlagsLoaded, setFeatureFlagsLoaded] = useState(false);
+
+  // Mirage Security Session (strictly Management & Man Patel external_user ONLY)
+  const [mirageTriggerToken, setMirageTriggerToken] = useState(null);
+  const [mirageModalOpen, setMirageModalOpen] = useState(false);
+  const [mirageSession, setMirageSession] = useState(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        const raw = sessionStorage.getItem('ttt_mirage_session');
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed && parsed.token && parsed.expiresAt && Date.now() < parsed.expiresAt) {
+            return parsed;
+          }
+          sessionStorage.removeItem('ttt_mirage_session');
+        }
+      } catch (e) {}
+    }
+    return null;
+  });
 
   // Real-Time Event Dispatcher and State Updater
   const handleIncomingRealtimeEvent = useCallback((event) => {
@@ -275,6 +299,40 @@ export const AppProvider = ({ children }) => {
         try { localStorage.setItem('ttt_feedbacks', JSON.stringify(updated)); } catch (e) {}
         return updated;
       });
+    } else if (type === 'USER_CREATED') {
+      if (!payload || !payload.id) return;
+      setUsers(prev => {
+        if (prev.some(u => u.id === payload.id || (payload.email && u.email === payload.email))) {
+          return prev.map(u => (u.id === payload.id || (payload.email && u.email === payload.email) ? { ...u, ...payload } : u));
+        }
+        const updated = [payload, ...prev];
+        try { localStorage.setItem('ttt_users', JSON.stringify(updated)); } catch (e) {}
+        return updated;
+      });
+    } else if (type === 'USER_UPDATED') {
+      if (!payload) return;
+      setUsers(prev => {
+        const updated = prev.map(u => {
+          const isMatch = (payload.id && u.id === payload.id) || (payload._id && String(u._id) === String(payload._id));
+          return isMatch ? { ...u, ...payload } : u;
+        });
+        try { localStorage.setItem('ttt_users', JSON.stringify(updated)); } catch (e) {}
+        return updated;
+      });
+    } else if (type === 'USER_DELETED') {
+      if (!payload) return;
+      if (payload.id) deletedUserIdsRef.current.add(String(payload.id));
+      if (payload._id) deletedUserIdsRef.current.add(String(payload._id));
+      setUsers(prev => {
+        const updated = prev.filter(u => u.id !== payload.id && String(u._id || '') !== String(payload._id || ''));
+        try { localStorage.setItem('ttt_users', JSON.stringify(updated)); } catch (e) {}
+        return updated;
+      });
+    } else if (type === 'FEATURE_FLAG_UPDATED') {
+      if (payload && typeof payload.candidate_saga_enabled === 'boolean') {
+        setCandidateSagaEnabled(payload.candidate_saga_enabled);
+        setFeatureFlagsLoaded(true);
+      }
     }
   }, []);
 
@@ -359,13 +417,22 @@ export const AppProvider = ({ children }) => {
         pollCountRef.current = (pollCountRef.current || 0) + 1;
         const shouldFetchSecondary = force || (pollCountRef.current % 3 === 1);
 
-        const [tasksRes, feedbacksRes, usersRes, healthRes, slaRes] = await Promise.all([
+        const [tasksRes, feedbacksRes, usersRes, healthRes, slaRes, flagsRes] = await Promise.all([
           fetch('/api/tasks').catch(() => null),
           fetch('/api/feedbacks').catch(() => null),
           shouldFetchSecondary ? fetch('/api/users').catch(() => null) : Promise.resolve(null),
           (!dbConnected || shouldFetchSecondary) ? fetch('/api/health').catch(() => null) : Promise.resolve(null),
           shouldFetchSecondary ? fetch('/api/sla-tickets').catch(() => null) : Promise.resolve(null),
+          fetch('/api/feature-flags').catch(() => null),
         ]);
+
+        if (flagsRes && flagsRes.ok) {
+          const flagsData = await flagsRes.json();
+          if (flagsData && typeof flagsData.candidate_saga_enabled === 'boolean') {
+            setCandidateSagaEnabled(flagsData.candidate_saga_enabled);
+            setFeatureFlagsLoaded(true);
+          }
+        }
 
         if (healthRes && healthRes.ok) {
           const healthData = await healthRes.json();
@@ -481,7 +548,14 @@ export const AppProvider = ({ children }) => {
             );
             setUsers(prev => {
               const savedAvatar = typeof window !== 'undefined' ? localStorage.getItem('ttt_user_avatar') : null;
+              const nowTs = Date.now();
               const merged = filteredUsers.map(lu => {
+                const lockKey = String(lu.id || lu._id || '');
+                const lock = recentlyUpdatedUserMap.current.get(lockKey);
+                if (lock && (nowTs - lock.timestamp < 20000)) {
+                  const lockedUser = prev.find(p => p.id === lu.id || String(p._id) === String(lu._id));
+                  if (lockedUser) return lockedUser;
+                }
                 const existing = prev.find(p => p.id === lu.id || p._id === lu._id || p.email === lu.email);
                 let avatar = lu.avatar || existing?.avatar;
                 if (!avatar && savedAvatar && (lu.id === currentUserId || lu.id === 'u-shashank-01' || lu.email === 'shashank.m@netbounceplacement.com')) {
@@ -714,15 +788,229 @@ export const AppProvider = ({ children }) => {
     setCurrentRole(null);
     setCurrentUserId(null);
     setSessionUser(null);
+    setMirageSession(null);
+    setMirageTriggerToken(null);
+    setMirageModalOpen(false);
     if (typeof window !== 'undefined') {
       try {
         localStorage.removeItem('ttt_session_role');
         localStorage.removeItem('ttt_session_user_id');
         localStorage.removeItem('ttt_session_user');
+        sessionStorage.removeItem('ttt_mirage_session');
       } catch (e) {}
     }
     toast.info('Signed out successfully.');
   }, []);
+
+  // Strictly ONLY Management and Man Patel (external_user) can access Mirage (NOT upper_management)
+  const isMirageAuthorized = currentRole === 'management' || currentRole === 'external_user';
+  const mirageUnlocked = Boolean(
+    isMirageAuthorized &&
+    mirageSession?.token &&
+    mirageSession?.expiresAt &&
+    Date.now() < mirageSession.expiresAt
+  );
+
+  // Auto-lock Mirage when session expires or role is unauthorized (NEVER touches candidateSagaEnabled!)
+  React.useEffect(() => {
+    if (!isMirageAuthorized && mirageSession) {
+      setMirageSession(null);
+      setMirageTriggerToken(null);
+      setMirageModalOpen(false);
+      try { sessionStorage.removeItem('ttt_mirage_session'); } catch (e) {}
+      return;
+    }
+    if (!mirageSession || !mirageSession.expiresAt) return;
+    const remaining = mirageSession.expiresAt - Date.now();
+    if (remaining <= 0) {
+      setMirageSession(null);
+      try { sessionStorage.removeItem('ttt_mirage_session'); } catch (e) {}
+      toast.info('Mirage session expired due to inactivity. Re-authentication required.');
+      return;
+    }
+    const timer = setTimeout(() => {
+      setMirageSession(null);
+      try { sessionStorage.removeItem('ttt_mirage_session'); } catch (e) {}
+      toast.info('Mirage session expired due to inactivity. Re-authentication required.');
+    }, remaining);
+    return () => clearTimeout(timer);
+  }, [mirageSession, isMirageAuthorized]);
+
+  const verifyMirageTrigger = useCallback(async (phrase) => {
+    if (!isMirageAuthorized || !currentUser) return { matched: false };
+    try {
+      const res = await fetch('/api/mirage/verify-trigger', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-user-id': currentUser.id || currentUser._id || currentUserId || '',
+          'x-user-email': currentUser.email || '',
+          'x-user-role': currentRole || '',
+        },
+        body: JSON.stringify({
+          phrase,
+          userId: currentUser.id || currentUser._id || currentUserId || '',
+          userEmail: currentUser.email || '',
+          userRole: currentRole || '',
+        }),
+      });
+      if (!res.ok) return { matched: false };
+      const data = await res.json();
+      if (data?.matched && data?.triggerToken) {
+        setMirageTriggerToken(data.triggerToken);
+        setMirageModalOpen(true);
+        return { matched: true };
+      }
+      return { matched: false };
+    } catch (err) {
+      return { matched: false };
+    }
+  }, [isMirageAuthorized, currentUser, currentUserId, currentRole]);
+
+  const unlockMirage = useCallback(async (password) => {
+    if (!isMirageAuthorized || !currentUser) {
+      return { ok: false, error: 'Access denied.' };
+    }
+    try {
+      const res = await fetch('/api/mirage/unlock', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-user-id': currentUser.id || currentUser._id || currentUserId || '',
+          'x-user-email': currentUser.email || '',
+          'x-user-role': currentRole || '',
+        },
+        body: JSON.stringify({
+          triggerToken: mirageTriggerToken,
+          password,
+          userId: currentUser.id || currentUser._id || currentUserId || '',
+          userEmail: currentUser.email || '',
+          userRole: currentRole || '',
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.unlocked) {
+        return { ok: false, error: data?.error || 'Access denied. Invalid secondary security password.' };
+      }
+      const nextSession = {
+        token: data.mirageToken,
+        expiresAt: data.expiresAt,
+        unlocked: true,
+      };
+      setMirageSession(nextSession);
+      setMirageTriggerToken(null);
+      setMirageModalOpen(false);
+      if (typeof data.candidate_saga_enabled === 'boolean') {
+        setCandidateSagaEnabled(data.candidate_saga_enabled);
+      }
+      try {
+        sessionStorage.setItem('ttt_mirage_session', JSON.stringify(nextSession));
+      } catch (e) {}
+      toast.success('Mirage security system unlocked.');
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: 'Failed to reach authentication server.' };
+    }
+  }, [isMirageAuthorized, currentUser, currentUserId, currentRole, mirageTriggerToken]);
+
+  const lockMirage = useCallback(async (silent = false) => {
+    const token = mirageSession?.token;
+    setMirageSession(null);
+    setMirageTriggerToken(null);
+    setMirageModalOpen(false);
+    try { sessionStorage.removeItem('ttt_mirage_session'); } catch (e) {}
+    if (token && currentUser) {
+      fetch('/api/mirage/lock', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-mirage-token': token,
+          'x-user-id': currentUser.id || currentUser._id || currentUserId || '',
+          'x-user-email': currentUser.email || '',
+          'x-user-role': currentRole || '',
+        },
+        body: JSON.stringify({ mirageToken: token }),
+      }).catch(() => {});
+    }
+    if (!silent) {
+      toast.info('Mirage session locked.');
+    }
+  }, [mirageSession, currentUser, currentUserId, currentRole]);
+
+  const toggleCandidateSaga = useCallback(async (nextEnabled) => {
+    if (!isMirageAuthorized || !mirageSession?.token || !currentUser) {
+      toast.error('Mirage authentication required.');
+      return { ok: false, error: 'Mirage authentication required.' };
+    }
+    const prevVal = candidateSagaEnabled;
+    // Optimistic update while awaiting authoritative backend write
+    setCandidateSagaEnabled(nextEnabled);
+    try {
+      const res = await fetch('/api/mirage/feature-flag', {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-mirage-token': mirageSession.token,
+          'x-user-id': currentUser.id || currentUser._id || currentUserId || '',
+          'x-user-email': currentUser.email || '',
+          'x-user-role': currentRole || '',
+        },
+        body: JSON.stringify({
+          feature: 'candidate_saga_enabled',
+          enabled: nextEnabled,
+          userId: currentUser.id || currentUser._id || currentUserId || '',
+          userEmail: currentUser.email || '',
+          userRole: currentRole || '',
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setCandidateSagaEnabled(prevVal);
+        if (res.status === 401) {
+          setMirageSession(null);
+          try { sessionStorage.removeItem('ttt_mirage_session'); } catch (e) {}
+        }
+        toast.error(data?.error || 'Failed to save Candidate Saga configuration.');
+        return { ok: false, error: data?.error };
+      }
+      setCandidateSagaEnabled(Boolean(data.candidate_saga_enabled));
+      if (data.expiresAt) {
+        const refreshed = { ...mirageSession, expiresAt: data.expiresAt };
+        setMirageSession(refreshed);
+        try { sessionStorage.setItem('ttt_mirage_session', JSON.stringify(refreshed)); } catch (e) {}
+      }
+      toast.success(`Candidate Saga globally switched ${nextEnabled ? 'ON' : 'OFF'}.`);
+      return { ok: true, candidate_saga_enabled: Boolean(data.candidate_saga_enabled) };
+    } catch (err) {
+      setCandidateSagaEnabled(prevVal);
+      toast.error('Network error while saving feature configuration. State restored.');
+      return { ok: false, error: 'Network error' };
+    }
+  }, [isMirageAuthorized, mirageSession, currentUser, currentUserId, currentRole, candidateSagaEnabled]);
+
+  const fetchMirageAuditLogs = useCallback(async () => {
+    if (!isMirageAuthorized || !mirageSession?.token || !currentUser) return [];
+    try {
+      const res = await fetch('/api/mirage/audit-logs', {
+        headers: {
+          'x-mirage-token': mirageSession.token,
+          'x-user-id': currentUser.id || currentUser._id || currentUserId || '',
+          'x-user-email': currentUser.email || '',
+          'x-user-role': currentRole || '',
+        },
+      });
+      if (res.status === 401) {
+        setMirageSession(null);
+        try { sessionStorage.removeItem('ttt_mirage_session'); } catch (e) {}
+        return [];
+      }
+      if (!res.ok) return [];
+      const data = await res.json();
+      return Array.isArray(data) ? data : [];
+    } catch (err) {
+      return [];
+    }
+  }, [isMirageAuthorized, mirageSession, currentUser, currentUserId, currentRole]);
 
   const addUser = useCallback(async (newUser) => {
     // 1. Instant optimistic local update
@@ -749,6 +1037,7 @@ export const AppProvider = ({ children }) => {
       if (res.ok) {
         const saved = await res.json();
         const normalized = { ...saved, id: saved.id || String(saved._id) };
+        recentlyUpdatedUserMap.current.set(String(normalized.id), { timestamp: Date.now() });
         setUsers(prev => {
           const merged = prev.map(u => (u.id === newUser.id || u.email === newUser.email) ? { ...u, ...normalized } : u);
           try { localStorage.setItem('ttt_users', JSON.stringify(merged)); } catch (e) {}
@@ -756,21 +1045,30 @@ export const AppProvider = ({ children }) => {
         });
       } else {
         const errData = await res.json().catch(() => ({}));
-        console.warn('Backend user create warning:', errData.error);
+        toast.error(errData.error || 'Failed to save new user to database.');
+        return { ok: false };
       }
     } catch (err) {
       console.warn('Failed to sync new user to server:', err);
+      toast.error('Server connection failed while saving user.');
+      return { ok: false };
     }
 
     const roleName = ROLES[newUser.role]?.label || newUser.role;
     toast.success(`User "${newUser.name}" provisioned as ${roleName}!`);
+    return { ok: true };
   }, [currentRole]);
 
   const updateUser = useCallback(async (userId, updatedData) => {
-    // 1. Instant optimistic local update
+    const lockId = String(userId || updatedData?.previousId || '');
+    if (lockId) {
+      recentlyUpdatedUserMap.current.set(lockId, { timestamp: Date.now() });
+    }
+
+    // 1. Active sync to MongoDB Atlas backend first / in parallel with optimistic state
     setUsers(prev => {
       const updated = prev.map(u => {
-        if (u.id === userId || u._id === userId || u.empId === userId || u.tttNbId === userId) {
+        if (u.id === userId || u._id === userId || u.empId === userId || u.tttNbId === userId || (updatedData.previousEmail && u.email === updatedData.previousEmail)) {
           return { ...u, ...updatedData };
         }
         return u;
@@ -792,7 +1090,6 @@ export const AppProvider = ({ children }) => {
       }
     }
 
-    // 2. Active sync to MongoDB Atlas backend with authoritative return
     try {
       const res = await fetch(`/api/users/${encodeURIComponent(userId)}`, {
         method: 'PUT',
@@ -805,17 +1102,36 @@ export const AppProvider = ({ children }) => {
       if (res.ok) {
         const saved = await res.json();
         const normalized = { ...saved, id: saved.id || String(saved._id) };
+        recentlyUpdatedUserMap.current.set(String(normalized.id), { timestamp: Date.now() });
         setUsers(prev => {
-          const merged = prev.map(u => (u.id === userId || u._id === userId || u.empId === userId || u.tttNbId === userId) ? { ...u, ...normalized } : u);
+          const merged = prev.map(u => (
+            u.id === userId ||
+            u._id === userId ||
+            u.id === normalized.id ||
+            (updatedData.previousEmail && u.email === updatedData.previousEmail)
+          ) ? { ...u, ...normalized } : u);
           try { localStorage.setItem('ttt_users', JSON.stringify(merged)); } catch (e) {}
           return merged;
         });
+
+        // Update sessionUser if editing own profile
+        if (currentUser && (currentUser.id === normalized.id || String(currentUser._id) === String(normalized._id))) {
+          setSessionUser(normalized);
+          try { localStorage.setItem('ttt_session_user', JSON.stringify(normalized)); } catch (e) {}
+        }
+
+        toast.success('User updated successfully in database!');
+        return { ok: true, user: normalized };
+      } else {
+        const errData = await res.json().catch(() => ({}));
+        toast.error(errData.error || 'Failed to update user in database.');
+        return { ok: false, error: errData.error };
       }
     } catch (err) {
       console.warn('Failed to sync user update to server:', err);
+      toast.error('Server unreachable while saving user changes.');
+      return { ok: false };
     }
-
-    toast.success('User updated successfully.');
   }, [currentUserId, currentUser, currentRole]);
 
   const deleteUser = useCallback((userId) => {
@@ -929,7 +1245,7 @@ export const AppProvider = ({ children }) => {
       completionRemark: '',
       assigneeId: isTaskExt ? '' : (assignee?.id || task.assigneeId),
       timeline: [
-        { at: date, event: isTaskExt ? 'Submitted for TSM Technical Assignment' : `Assigned to ${assignee?.name || 'Unassigned'} for ${taskType}`, by: creator?.name || (isTaskExt ? 'Manpatel' : 'TSM') },
+        { at: date, event: isTaskExt ? 'Submitted for TM Technical Assignment' : `Assigned to ${assignee?.name || 'Unassigned'} for ${taskType}`, by: creator?.name || (isTaskExt ? 'Manpatel' : 'TM') },
       ],
       attachments: Array.isArray(task.attachments) ? task.attachments : [],
     };
@@ -1035,7 +1351,7 @@ export const AppProvider = ({ children }) => {
       id: `n-${Date.now()}`,
       type: 'task',
       title: 'New task assigned',
-      message: `${id}: ${candidateName} (${taskType}) assigned to ${assignee?.name || 'TSE'}`,
+      message: `${id}: ${candidateName} (${taskType}) assigned to ${assignee?.name || 'TE'}`,
       time: 'just now',
       read: false,
     }, ...prev]);
@@ -1121,12 +1437,12 @@ export const AppProvider = ({ children }) => {
   const assignMarketingSr = useCallback((taskId, srUser) => {
     if (!srUser) return;
     if (currentRole === 'tse') {
-      toast.error('TSE cannot assign or change Senior Recruiter.');
+      toast.error('TE cannot assign or change Senior Recruiter.');
       return;
     }
     const currentTask = (tasks || []).find(t => t.id === taskId);
     if (currentRole === 'tsm' && currentTask && (currentTask.assignedSrId || currentTask.assignedSrName)) {
-      toast.error('Senior Recruiter is already assigned and locked for TSM.');
+      toast.error('Senior Recruiter is already assigned and locked for TM.');
       return;
     }
     const patch = {
@@ -1143,7 +1459,7 @@ export const AppProvider = ({ children }) => {
     const newUser = users.find(u => u.id === newAssigneeId) || getUserById(newAssigneeId);
     if (!newUser) return;
 
-    // Resolve code name, real name, and authoritative official TSE or TSM ID
+    // Resolve code name, real name, and authoritative official TE or TM ID
     const matchingTse = TECH_SUPPORT_TEAM.find(t =>
       t.id === newUser.id ||
       t.id === newUser.empId ||
@@ -1188,7 +1504,7 @@ export const AppProvider = ({ children }) => {
       patch.remark = completionRemark;
     }
     const note = status === 'Done' && completionRemark
-      ? `Task marked as Done by ${currentUser?.name || 'TSE'}: ${completionRemark}`
+      ? `Task marked as Done by ${currentUser?.name || 'TE'}: ${completionRemark}`
       : `Status changed to ${status}`;
     updateTask(id, patch, note);
   }, [currentUser, updateTask]);
@@ -1217,21 +1533,21 @@ export const AppProvider = ({ children }) => {
       codeName: 'Unassigned',
       techPersonId: '',
     };
-    updateTask(id, unassignPatch, `TSE unassigned by ${currentUser?.name || 'TSM'}. Task ready for reassignment.`);
+    updateTask(id, unassignPatch, `TE unassigned by ${currentUser?.name || 'TM'}. Task ready for reassignment.`);
     fetch(`/api/tasks/${id}/unassign`, {
       method: 'PUT',
       headers: { 
         'Content-Type': 'application/json',
         'x-user-role': currentRole || '',
       },
-      body: JSON.stringify({ by: currentUser?.name || 'TSM', currentRole: currentRole || '' }),
+      body: JSON.stringify({ by: currentUser?.name || 'TM', currentRole: currentRole || '' }),
     }).catch(err => console.warn('Failed to unassign task on server:', err));
     toast.success(`Task ${id} has been unassigned.`);
   }, [currentUser, currentRole, updateTask]);
 
   const addMarketingReview = useCallback((feedbackId, reviewData) => {
     if (currentRole === 'marketing_tl') {
-      toast.error('Marketing TL is not authorized to submit internal TSE reviews.');
+      toast.error('Marketing TL is not authorized to submit internal TE reviews.');
       return;
     }
 
@@ -1397,7 +1713,7 @@ export const AppProvider = ({ children }) => {
       body: JSON.stringify(newTicket),
     }).catch(() => {});
 
-    toast.error(`⚠️ Low Rating Escalation (24h SLA): Ticket ${newTicket.ticketNumber} created for TSM resolution.`);
+    toast.error(`⚠️ Low Rating Escalation (24h SLA): Ticket ${newTicket.ticketNumber} created for TM resolution.`);
     return newTicket;
   }, []);
 
@@ -1448,7 +1764,7 @@ export const AppProvider = ({ children }) => {
     toast.success(`Interview outcome recorded: ${outcome}`);
   }, [tasks, currentUser, currentRole]);
 
-  // Milestone 2: 30-Minute Interview Reminder Monitor for TSE
+  // Milestone 2: 30-Minute Interview Reminder Monitor for TE
   React.useEffect(() => {
     if (currentRole !== 'tse' || !currentUser) return;
 
@@ -1474,6 +1790,10 @@ export const AppProvider = ({ children }) => {
   }, [currentRole, currentUser, tasks]);
 
   const submitCandidateFeedback = useCallback((feedbackId, feedbackData) => {
+    if (!candidateSagaEnabled) {
+      toast.error('This form is no longer accepting responses.');
+      return;
+    }
     const rawTaskId = String(feedbackId).replace('fb-task-', '');
 
     // Sync candidate feedback to tasks state
@@ -1566,8 +1886,8 @@ export const AppProvider = ({ children }) => {
         t.supportName.toLowerCase() === (session?.techSupport || '').toLowerCase() ||
         t.employeeName.toLowerCase().includes((session?.employeeName || '').toLowerCase())
       );
-      const tseCodeName = matchingUser?.codeName || matchingTse?.supportName || session?.techSupport || 'TSE-ID';
-      const tseRealName = matchingUser?.name || matchingTse?.employeeName || session?.employeeName || session?.techSupport || 'TSE';
+      const tseCodeName = matchingUser?.codeName || matchingTse?.supportName || session?.techSupport || 'TE-ID';
+      const tseRealName = matchingUser?.name || matchingTse?.employeeName || session?.employeeName || session?.techSupport || 'TE';
       const tsmUser = users.find(u => u.role === 'tsm' && (matchingUser?.teamId ? u.teamId === matchingUser.teamId : true)) || users.find(u => u.role === 'tsm');
       const responsibleTsm = tsmUser?.name || 'Tech Support Manager';
       const responsibleTsmId = tsmUser?.id || 'u-tsm-01';
@@ -1599,6 +1919,10 @@ export const AppProvider = ({ children }) => {
   }, [updateFeedbacksWithStorage, feedbacks, tasks, users, addSlaTicket]);
 
   const addSagaFeedback = useCallback((newRecord) => {
+    if (!candidateSagaEnabled) {
+      toast.error('This form is no longer accepting responses.');
+      return;
+    }
     updateFeedbacksWithStorage(prev => [newRecord, ...prev]);
 
     // Auto-escalate if rating <= 3 stars with strict 24-hour SLA
@@ -1617,8 +1941,8 @@ export const AppProvider = ({ children }) => {
         t.supportName.toLowerCase() === (newRecord.techSupport || '').toLowerCase() ||
         t.employeeName.toLowerCase().includes((newRecord.employeeName || '').toLowerCase())
       );
-      const tseCodeName = matchingUser?.codeName || matchingTse?.supportName || newRecord.techSupport || 'TSE-ID';
-      const tseRealName = matchingUser?.name || matchingTse?.employeeName || newRecord.employeeName || newRecord.techSupport || 'TSE';
+      const tseCodeName = matchingUser?.codeName || matchingTse?.supportName || newRecord.techSupport || 'TE-ID';
+      const tseRealName = matchingUser?.name || matchingTse?.employeeName || newRecord.employeeName || newRecord.techSupport || 'TE';
       const tsmUser = users.find(u => u.role === 'tsm' && (matchingUser?.teamId ? u.teamId === matchingUser.teamId : true)) || users.find(u => u.role === 'tsm');
       const responsibleTsm = tsmUser?.name || 'Tech Support Manager';
       const responsibleTsmId = tsmUser?.id || 'u-tsm-01';
@@ -1650,8 +1974,11 @@ export const AppProvider = ({ children }) => {
   }, [updateFeedbacksWithStorage, users, addSlaTicket]);
 
   const createPendingFeedbackLink = useCallback((newRecord) => {
+    if (!candidateSagaEnabled) {
+      return;
+    }
     if (currentRole === 'tsm' || currentRole === 'tse') {
-      toast.error('TSM is not authorized to generate Candidate SAGA feedback links.');
+      toast.error('TM is not authorized to generate candidate feedback links.');
       return;
     }
 
@@ -1753,6 +2080,18 @@ export const AppProvider = ({ children }) => {
     addSlaTicket,
     updateSlaTicket,
     updateInterviewOutcome,
+    candidateSagaEnabled,
+    featureFlagsLoaded,
+    isMirageAuthorized,
+    mirageUnlocked,
+    mirageSessionExpiresAt: mirageSession?.expiresAt || null,
+    mirageModalOpen,
+    setMirageModalOpen,
+    verifyMirageTrigger,
+    unlockMirage,
+    lockMirage,
+    toggleCandidateSaga,
+    fetchMirageAuditLogs,
   };
 
   return <AppCtx.Provider value={value}>{children}</AppCtx.Provider>;

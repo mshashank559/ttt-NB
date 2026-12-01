@@ -394,7 +394,7 @@ export default function Interviews() {
     <div className="space-y-6">
       <PageHeader
         title="Interview Pipeline"
-        subtitle={isMk ? 'All candidate identities are anonymized by policy.' : 'TSE hiring pipeline across stages.'}
+        subtitle={isMk ? 'All candidate identities are anonymized by policy.' : 'TE hiring pipeline across stages.'}
       />
       <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-7 gap-3">
         <KpiCard testid="iv-scheduled" label="Scheduled" value={totals.scheduled} />

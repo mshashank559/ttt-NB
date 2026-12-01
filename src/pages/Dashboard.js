@@ -54,7 +54,7 @@ const statusDistribution = (tasks) => {
 const perTseBars = (tasks = [], users = []) => {
   const tses = (users || []).filter(u => u && u.role === 'tse');
   return tses.map(u => ({
-    name: u?.name ? u.name.split(' ')[0] : (u?.codeName || 'TSE'),
+    name: u?.name ? u.name.split(' ')[0] : (u?.codeName || 'TE'),
     completed: (tasks || []).filter(t => t.assigneeId === u.id && (t.status === 'Completed' || t.status === 'Done')).length,
     pending: (tasks || []).filter(t => t.assigneeId === u.id && (t.status === 'Pending' || t.status === 'In Progress')).length,
   }));
@@ -88,7 +88,7 @@ const InterviewFunnel = ({ interviews = [] }) => {
 };
 
 export default function Dashboard() {
-  const { currentRole, currentUser, tasks, rawTasks, visibleInterviews, interviews, users, feedbacks, slaTickets, updateSlaTicket, assignMarketingSr, reassignTask } = useApp();
+  const { currentRole, currentUser, tasks, rawTasks, visibleInterviews, interviews, users, feedbacks, slaTickets, updateSlaTicket, assignMarketingSr, reassignTask, candidateSagaEnabled } = useApp();
   const navigate = useNavigate();
 
   const [selectedWorkloadDate, setSelectedWorkloadDate] = useState(() => new Date().toISOString().slice(0, 10));
@@ -115,7 +115,7 @@ export default function Dashboard() {
     });
   }, [tasks]);
 
-  // Milestone 5: TSE Star Rating calculation
+  // Milestone 5: TE Star Rating calculation
   const myFeedbacks = useMemo(() => {
     return (feedbacks || []).filter(f =>
       f.techSupportId === currentUser?.id ||
@@ -265,7 +265,9 @@ export default function Dashboard() {
             <div>
               <div className="text-sm font-bold text-slate-900">External Task Pipeline Active</div>
               <div className="text-xs text-slate-500">
-                Tasks created here route directly to TSM queue with external tag. Once completed, unbranded feedback links can be copied &amp; shared.
+                {candidateSagaEnabled
+                  ? 'Tasks created here route directly to TM queue with external tag. Once completed, unbranded feedback links can be copied & shared.'
+                  : 'Tasks created here route directly to TM queue with external tag for TE assignment.'}
               </div>
             </div>
           </div>
@@ -290,7 +292,7 @@ export default function Dashboard() {
           />
           <NeumorphicMetricCard
             testid="kpi-ext-awaiting"
-            label="Awaiting TSM Assignment"
+            label="Awaiting TM Assignment"
             value={extTotals.awaitingAssignment}
             subValue="Pending Queue"
             percentage={extTotals.total > 0 ? Math.round((extTotals.awaitingAssignment / extTotals.total) * 100) : 0}
@@ -300,7 +302,7 @@ export default function Dashboard() {
             testid="kpi-ext-progress"
             label="In Progress / Scheduled"
             value={extTotals.inProgress}
-            subValue="Under TSE Support"
+            subValue="Under TE Support"
             percentage={extTotals.total > 0 ? Math.round((extTotals.inProgress / extTotals.total) * 100) : 0}
             ringColor="#3b82f6"
           />
@@ -340,15 +342,15 @@ export default function Dashboard() {
                     <th className="py-3 px-4">Candidate &amp; ID</th>
                     <th className="py-3 px-4">Company &amp; Role</th>
                     <th className="py-3 px-4">Type</th>
-                    <th className="py-3 px-4">Assigned TSE</th>
+                    <th className="py-3 px-4">Assigned TE</th>
                     <th className="py-3 px-4">Status</th>
-                    <th className="py-3 px-4 text-right">Actions</th>
+                    {candidateSagaEnabled && <th className="py-3 px-4 text-right">Actions</th>}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {myTasks.slice(0, 5).map((t) => {
                     const isDone = t.status === 'Done' || t.status === 'Completed';
-                    const tseDisplay = t.codeName || t.techPerson || (t.assigneeId ? 'Assigned' : 'Awaiting TSM');
+                    const tseDisplay = t.codeName || t.techPerson || (t.assigneeId ? 'Assigned' : 'Awaiting TM');
                     return (
                       <tr key={t.id} className="hover:bg-slate-50/70 transition-colors">
                         <td className="py-3 px-4">
@@ -372,24 +374,26 @@ export default function Dashboard() {
                         <td className="py-3 px-4">
                           <StatusBadge status={t.status} />
                         </td>
-                        <td className="py-3 px-4 text-right">
-                          {isDone ? (
-                            <button
-                              onClick={() => {
-                                const origin = window.location.origin;
-                                const pathname = window.location.pathname;
-                                const link = `${origin}${pathname}#/candidate-saga?id=fb-task-${t.id}&external=true&recruiter=${encodeURIComponent(t.externalCreator || 'Manpatel')}&candidate=${encodeURIComponent(t.candidateName || '')}&company=${encodeURIComponent(t.companyName || '')}&role=${encodeURIComponent(t.position || '')}`;
-                                if (navigator.clipboard) navigator.clipboard.writeText(link);
-                                toast.success('External unbranded feedback link copied!');
-                              }}
-                              className="px-2.5 py-1 rounded-lg text-xs font-bold bg-teal-50 text-teal-700 border border-teal-300 hover:bg-teal-100 transition-colors cursor-pointer"
-                            >
-                              Copy Feedback Link
-                            </button>
-                          ) : (
-                            <span className="text-[11px] text-slate-400">Available after Done</span>
-                          )}
-                        </td>
+                        {candidateSagaEnabled && (
+                          <td className="py-3 px-4 text-right">
+                            {isDone ? (
+                              <button
+                                onClick={() => {
+                                  const origin = window.location.origin;
+                                  const pathname = window.location.pathname;
+                                  const link = `${origin}${pathname}#/candidate-saga?id=fb-task-${t.id}&external=true&recruiter=${encodeURIComponent(t.externalCreator || 'Manpatel')}&candidate=${encodeURIComponent(t.candidateName || '')}&company=${encodeURIComponent(t.companyName || '')}&role=${encodeURIComponent(t.position || '')}`;
+                                  if (navigator.clipboard) navigator.clipboard.writeText(link);
+                                  toast.success('External unbranded feedback link copied!');
+                                }}
+                                className="px-2.5 py-1 rounded-lg text-xs font-bold bg-teal-50 text-teal-700 border border-teal-300 hover:bg-teal-100 transition-colors cursor-pointer"
+                              >
+                                Copy Feedback Link
+                              </button>
+                            ) : (
+                              <span className="text-[11px] text-slate-400">Available after Done</span>
+                            )}
+                          </td>
+                        )}
                       </tr>
                     );
                   })}
@@ -464,7 +468,7 @@ export default function Dashboard() {
               testid="kpi-csat"
               label="Quality Score (CSAT)"
               value={`${csatRating} ★`}
-              subValue="Candidate & TSE"
+              subValue="Candidate & TE"
               percentage={Math.round((Number(csatRating) / 5) * 100)}
               ringColor="#f59e0b"
             />
@@ -699,7 +703,7 @@ export default function Dashboard() {
             <table className="w-full text-sm">
               <thead>
                 <tr className="text-left text-xs text-slate-500 dark:text-slate-400 uppercase tracking-wider border-b border-slate-200 dark:border-white/10">
-                  <th className="py-2.5 font-bold">TSE</th>
+                  <th className="py-2.5 font-bold">TE</th>
                   <th className="font-bold">Assigned</th>
                   <th className="font-bold">Completed</th>
                   <th className="font-bold">Pending</th>
@@ -724,7 +728,7 @@ export default function Dashboard() {
                         <div className="h-7 w-7 rounded-full bg-blue-100 dark:bg-blue-900/40 text-blue-700 dark:text-blue-300 text-xs font-bold flex items-center justify-center">
                           {initials}
                         </div>
-                        {u?.name || u?.codeName || 'TSE'}
+                        {u?.name || u?.codeName || 'TE'}
                       </td>
                       <td className="tabular-nums text-slate-700 dark:text-slate-300 font-medium">{a.length}</td>
                       <td className="tabular-nums text-emerald-600 dark:text-emerald-400 font-bold">{c}</td>
@@ -748,14 +752,14 @@ export default function Dashboard() {
     );
   }
 
-  // ---------- TSM ----------
+  // ---------- TM ----------
   if (currentRole === 'tsm') {
     const myTeam = users.filter(u => u.role === 'tse');
 
     return (
       <div className="space-y-6">
         <PageHeader
-          title="TSM Command Center"
+          title="TM Command Center"
           subtitle={`${currentUser?.name} • ${myTeam.length} engineers on your roster`}
           actions={
             <button
@@ -781,7 +785,7 @@ export default function Dashboard() {
                   <span className="px-2 py-0.5 rounded-full bg-white text-rose-700 text-[10px] font-black uppercase">Urgent SLA</span>
                 </div>
                 <div className="text-xs text-rose-100 mt-0.5">
-                  Candidate: <strong className="text-white">{urgentInterviews[0].candidateName}</strong> · TSE: <strong className="text-white">{urgentInterviews[0].techPerson}</strong> · Time: <strong className="text-white">{getInterviewTimingMeta(urgentInterviews[0].interviewDateTime).estFormatted}</strong>
+                  Candidate: <strong className="text-white">{urgentInterviews[0].candidateName}</strong> · TE: <strong className="text-white">{urgentInterviews[0].techPerson}</strong> · Time: <strong className="text-white">{getInterviewTimingMeta(urgentInterviews[0].interviewDateTime).estFormatted}</strong>
                 </div>
               </div>
             </div>
@@ -799,7 +803,7 @@ export default function Dashboard() {
             <div className="flex items-center gap-2.5 text-xs font-semibold">
               <Clock3 size={18} className="text-white shrink-0" />
               <span>
-                Elevated Priority: Interview starting within 60 mins for <strong>{elevatedInterviews[0].candidateName}</strong> (TSE: {elevatedInterviews[0].techPerson}) at <strong>{getInterviewTimingMeta(elevatedInterviews[0].interviewDateTime).estFormatted}</strong>
+                Elevated Priority: Interview starting within 60 mins for <strong>{elevatedInterviews[0].candidateName}</strong> (TE: {elevatedInterviews[0].techPerson}) at <strong>{getInterviewTimingMeta(elevatedInterviews[0].interviewDateTime).estFormatted}</strong>
               </span>
             </div>
             <button onClick={() => navigate('/tasks')} className="px-3 py-1 rounded-lg bg-white text-amber-800 text-xs font-bold hover:bg-amber-50 shrink-0">
@@ -825,7 +829,7 @@ export default function Dashboard() {
             stat2Value={`${ivTotals.cleared} Qualified`}
           />
           <div className="xl:col-span-2 grid grid-cols-2 sm:grid-cols-4 gap-4">
-            <NeumorphicMetricCard testid="kpi-team" label="My Team" value={myTeam.length} subValue="TSE Engineers" percentage={myTeam.length > 0 ? 100 : 0} ringColor="#1416c1" />
+            <NeumorphicMetricCard testid="kpi-team" label="My Team" value={myTeam.length} subValue="TE Engineers" percentage={myTeam.length > 0 ? 100 : 0} ringColor="#1416c1" />
             <NeumorphicMetricCard testid="kpi-active" label="Active Tasks" value={totals.inProgress + totals.pending} subValue="In Flight" percentage={totals.total > 0 ? Math.round(((totals.inProgress + totals.pending) / totals.total) * 100) : 0} ringColor="#3b82f6" />
             <NeumorphicMetricCard testid="kpi-done-today" label="Done Today" value={totals.completed} subValue="Resolved" percentage={completionRate} ringColor="#10b981" />
             <NeumorphicMetricCard
@@ -840,7 +844,7 @@ export default function Dashboard() {
           </div>
         </div>
 
-        {/* Milestone 4: Date-Selectable TSE Availability & Workload View */}
+        {/* Milestone 4: Date-Selectable TE Availability & Workload View */}
         <SectionCard
           title="Team Workload & Capacity"
           subtitle={`Inspect engineer capacity on ${selectedWorkloadDate} to avoid over-allocation`}
@@ -859,7 +863,7 @@ export default function Dashboard() {
         >
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
             {myTeam.map(u => {
-              // Filter tasks assigned to TSE specifically for this chosen date
+              // Filter tasks assigned to TE specifically for this chosen date
               const dayTasks = tasks.filter(t =>
                 t.assigneeId === u.id &&
                 (t.date === selectedWorkloadDate || t.dueDate === selectedWorkloadDate || (t.interviewDateTime && t.interviewDateTime.slice(0, 10) === selectedWorkloadDate))
@@ -915,7 +919,7 @@ export default function Dashboard() {
         {/* Milestone 6: Automated SLA Escalation Tickets (Rating <= 3 Stars) */}
         <SectionCard
           title="SLA Escalation Tickets (Candidate Feedback ≤ 3 Stars)"
-          subtitle="Auto-escalated quality tickets requiring TSM follow-up and resolution"
+          subtitle="Auto-escalated quality tickets requiring TM follow-up and resolution"
           actions={
             <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-rose-100 text-rose-800 border border-rose-200">
               {uniqueSlaTickets.filter(t => t.status !== 'Resolved').length} Actionable Tickets
@@ -935,7 +939,7 @@ export default function Dashboard() {
                   <tr className="text-left text-xs text-slate-500 uppercase tracking-wider border-b border-slate-200">
                     <th className="py-2.5 font-bold">Ticket ID</th>
                     <th className="font-bold">Candidate</th>
-                    <th className="font-bold">Assigned TSE</th>
+                    <th className="font-bold">Assigned TE</th>
                     <th className="font-bold">Rating</th>
                     <th className="font-bold">24h SLA Status</th>
                     <th className="font-bold">Feedback / Concerns</th>
@@ -950,8 +954,8 @@ export default function Dashboard() {
                     const hoursRemaining = Math.round((deadlineDate.getTime() - Date.now()) / (1000 * 60 * 60));
                     const tseOfficialId = ticket.techSupportId?.startsWith('TSE-NB') 
                       ? ticket.techSupportId 
-                      : (getTseId(ticket.tseCodeName || ticket.tseRealName || ticket.techPerson || ticket.techSupport, ticket) || 'TSE-ID');
-                    const tseDisplayCodeName = getTseCodeName(ticket.tseCodeName || ticket.tseRealName || ticket.techPerson || ticket.techSupport) || 'TSE';
+                      : (getTseId(ticket.tseCodeName || ticket.tseRealName || ticket.techPerson || ticket.techSupport, ticket) || 'TE-ID');
+                    const tseDisplayCodeName = getTseCodeName(ticket.tseCodeName || ticket.tseRealName || ticket.techPerson || ticket.techSupport) || 'TE';
 
                     return (
                       <tr key={ticket.id} className="border-b border-slate-100 hover:bg-slate-50 transition-colors">
@@ -1022,7 +1026,7 @@ export default function Dashboard() {
         {/* Milestone 4 & 7: Candidate Historical Assignment & Smart Recommendation Quick-Lookup */}
         <SectionCard
           title="Candidate Historical Assignment &amp; Smart Advisory"
-          subtitle="Look up candidate history to view prior TSEs and receive smart assignment recommendations"
+          subtitle="Look up candidate history to view prior TEs and receive smart assignment recommendations"
         >
           <div className="space-y-4">
             <div className="relative max-w-md">
@@ -1070,7 +1074,7 @@ export default function Dashboard() {
                         <tr className="bg-slate-100 text-slate-600 border-b border-slate-200 text-left">
                           <th className="p-2">Date</th>
                           <th className="p-2">Company</th>
-                          <th className="p-2">Assigned TSE</th>
+                          <th className="p-2">Assigned TE</th>
                           <th className="p-2">Task</th>
                           <th className="p-2">Status</th>
                         </tr>
@@ -1112,13 +1116,13 @@ export default function Dashboard() {
                 <tr className="text-left text-xs text-slate-500 dark:text-slate-400 uppercase tracking-wider border-b border-slate-200 dark:border-white/10">
                   <th className="py-2.5 font-bold">Date</th>
                   <th className="font-bold">Duration</th>
-                  <th className="font-bold">Tech Person (TSE)</th>
+                  <th className="font-bold">Tech Person (TE)</th>
                   <th className="font-bold">Task</th>
                   <th className="font-bold">Candidate Name</th>
                   <th className="font-bold">Position</th>
                   <th className="font-bold">Company</th>
                   <th className="font-bold">Status</th>
-                  <th className="font-bold text-right">Assign TSE</th>
+                  <th className="font-bold text-right">Assign TE</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-white/5">
@@ -1184,7 +1188,7 @@ export default function Dashboard() {
                             }}
                           >
                             <SelectTrigger className="h-8 text-xs bg-white dark:bg-slate-900 border-slate-300 dark:border-white/20 w-36 focus:ring-1 focus:ring-blue-500">
-                              <SelectValue placeholder="Assign TSE" />
+                              <SelectValue placeholder="Assign TE" />
                             </SelectTrigger>
                             <SelectContent className="bg-white dark:bg-slate-900 border-slate-200 dark:border-white/10 text-slate-900 dark:text-white">
                               {users.filter(u => u.role === 'tse').map(u => (
@@ -1220,14 +1224,14 @@ export default function Dashboard() {
               <div className="space-y-4 mt-2">
                 <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-950 space-y-1.5">
                   <div>
-                    <strong>TSE Assigned: </strong>
+                    <strong>TE Assigned: </strong>
                     <span className="font-bold text-[#1416c1]">
                       {activeSlaTicketModal.techSupportId?.startsWith('TSE-NB') 
                         ? activeSlaTicketModal.techSupportId 
-                        : (getTseId(activeSlaTicketModal.tseCodeName || activeSlaTicketModal.tseRealName || activeSlaTicketModal.techPerson || activeSlaTicketModal.techSupport, activeSlaTicketModal) || 'TSE-ID')}
+                        : (getTseId(activeSlaTicketModal.tseCodeName || activeSlaTicketModal.tseRealName || activeSlaTicketModal.techPerson || activeSlaTicketModal.techSupport, activeSlaTicketModal) || 'TE-ID')}
                     </span>
                     <span className="text-slate-800 font-semibold ml-1.5">
-                      • {getTseCodeName(activeSlaTicketModal.tseCodeName || activeSlaTicketModal.tseRealName || activeSlaTicketModal.techPerson || activeSlaTicketModal.techSupport) || 'TSE'}
+                      • {getTseCodeName(activeSlaTicketModal.tseCodeName || activeSlaTicketModal.tseRealName || activeSlaTicketModal.techPerson || activeSlaTicketModal.techSupport) || 'TE'}
                     </span>
                   </div>
                   <div><strong>Rating Given:</strong> ⭐ {activeSlaTicketModal.rating} / 5</div>
@@ -1291,7 +1295,7 @@ export default function Dashboard() {
     );
   }
 
-  // ---------- TSE ----------
+  // ---------- TE ----------
   if (currentRole === 'tse') {
     const myTasks = sortTasksByInterviewPriority(
       tasks.filter(t => {
@@ -1333,7 +1337,7 @@ export default function Dashboard() {
       <div className="space-y-6">
         <PageHeader title="My Workspace" subtitle={`${currentUser?.name} · ${currentUser?.dept || 'Tech Support Engineer'}`} />
 
-        {/* Milestone 2: 30-Minute Interview Countdown Alert for TSE */}
+        {/* Milestone 2: 30-Minute Interview Countdown Alert for TE */}
         {myUrgentInterview && (
           <div className="p-4 rounded-2xl bg-gradient-to-r from-amber-500 via-orange-500 to-rose-500 text-white shadow-lg flex items-center justify-between gap-4 animate-pulse">
             <div className="flex items-center gap-3">
@@ -1356,7 +1360,7 @@ export default function Dashboard() {
           </div>
         )}
 
-        {/* Milestone 5: TSE Star Rating KPI & Stats */}
+        {/* Milestone 5: TE Star Rating KPI & Stats */}
         <div className="grid grid-cols-1 xl:grid-cols-3 gap-5">
           <ArcGaugeCard
             className="xl:col-span-1"
@@ -1546,7 +1550,7 @@ export default function Dashboard() {
           />
           <NeumorphicMetricCard
             testid="kpi-tl-in-progress"
-            label="With TSE"
+            label="With TE"
             value={inProgressTasksCount}
             subValue="In Progress"
             percentage={teamTasks.length > 0 ? Math.round((inProgressTasksCount / teamTasks.length) * 100) : 0}
@@ -1554,7 +1558,7 @@ export default function Dashboard() {
           />
           <NeumorphicMetricCard
             testid="kpi-tl-completed"
-            label="TSE Done"
+            label="TE Done"
             value={completedTasksCount}
             subValue="Completed"
             percentage={teamTasks.length > 0 ? Math.round((completedTasksCount / teamTasks.length) * 100) : 0}
@@ -1601,7 +1605,7 @@ export default function Dashboard() {
         {/* Step 3: Action Required: Assign Senior Recruiter */}
         <SectionCard
           title="⚡ Action Required: Assign Senior Recruiter (Marketing SR)"
-          subtitle={`Tasks assigned by TSM to ${teamLabel} requiring a Senior Recruiter`}
+          subtitle={`Tasks assigned by TM to ${teamLabel} requiring a Senior Recruiter`}
         >
           {tasksAwaitingSr.length === 0 ? (
             <div className="p-8 text-center bg-slate-50 dark:bg-white/5 rounded-2xl border border-dashed border-slate-200 dark:border-white/10">
@@ -1633,7 +1637,7 @@ export default function Dashboard() {
                     <div className="flex items-center gap-3 text-xs text-slate-500 dark:text-slate-400 flex-wrap">
                       <span>Candidate: <strong className="text-slate-700 dark:text-slate-200">{t.candidateName || 'Candidate'}</strong></span>
                       {t.company && <span>· Client: <strong className="text-slate-700 dark:text-slate-200">{t.company}</strong></span>}
-                      <span>· Assigned TSE: <strong className="text-indigo-600 dark:text-indigo-400">{t.assigneeName || t.techPerson || 'TSE'}</strong></span>
+                      <span>· Assigned TE: <strong className="text-indigo-600 dark:text-indigo-400">{t.assigneeName || t.techPerson || 'TE'}</strong></span>
                     </div>
                   </div>
 
@@ -1677,10 +1681,10 @@ export default function Dashboard() {
                   <th className="py-2.5 font-bold">Task ID</th>
                   <th className="font-bold">Candidate / Title</th>
                   <th className="font-bold">Type</th>
-                  <th className="font-bold">Assigned TSE</th>
+                  <th className="font-bold">Assigned TE</th>
                   <th className="font-bold">Senior Recruiter</th>
                   <th className="font-bold">Status</th>
-                  <th className="font-bold">TSE Remarks</th>
+                  <th className="font-bold">TE Remarks</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-white/5">
@@ -1692,7 +1696,7 @@ export default function Dashboard() {
                       <div className="text-[11px] text-slate-400">{t.company || t.title}</div>
                     </td>
                     <td><TaskTypeBadge type={t.taskType || 'Interview'} /></td>
-                    <td className="text-xs font-semibold text-indigo-600 dark:text-indigo-400">{t.assigneeName || t.techPerson || 'TSE'}</td>
+                    <td className="text-xs font-semibold text-indigo-600 dark:text-indigo-400">{t.assigneeName || t.techPerson || 'TE'}</td>
                     <td className="text-xs">
                       {t.assignedSrName ? (
                         <span className="font-bold text-slate-800 dark:text-slate-200">{t.assignedSrName}</span>
@@ -1763,9 +1767,10 @@ export default function Dashboard() {
     );
 
     const handleCopyFeedbackLink = (t) => {
+      if (!candidateSagaEnabled) return;
       const origin = window.location.origin;
       const pathname = window.location.pathname.endsWith('/') ? window.location.pathname : `${window.location.pathname}/`;
-      const url = `${origin}${pathname}#/candidate-saga?id=fb-task-${t.id}&recruiter=${encodeURIComponent(t.assignedSrName || currentUser?.name || 'Senior Recruiter')}&tseId=${encodeURIComponent(t.assigneeId || '')}&tseName=${encodeURIComponent(t.assigneeName || 'TSE')}&candidate=${encodeURIComponent(t.candidateName || t.title || 'Candidate')}&company=${encodeURIComponent(t.company || t.companyName || 'Client')}&type=${encodeURIComponent(t.taskType || 'Interview')}`;
+      const url = `${origin}${pathname}#/candidate-saga?id=fb-task-${t.id}&recruiter=${encodeURIComponent(t.assignedSrName || currentUser?.name || 'Senior Recruiter')}&tseId=${encodeURIComponent(t.assigneeId || '')}&tseName=${encodeURIComponent(t.assigneeName || 'TE')}&candidate=${encodeURIComponent(t.candidateName || t.title || 'Candidate')}&company=${encodeURIComponent(t.company || t.companyName || 'Client')}&type=${encodeURIComponent(t.taskType || 'Interview')}`;
 
       if (navigator.clipboard && navigator.clipboard.writeText) {
         navigator.clipboard.writeText(url).then(() => {
@@ -1805,7 +1810,7 @@ export default function Dashboard() {
           />
           <NeumorphicMetricCard
             testid="kpi-sr-in-progress"
-            label="With TSE"
+            label="With TE"
             value={inProgressTasks.length}
             subValue="In Progress"
             percentage={finalSrTasks.length > 0 ? Math.round((inProgressTasks.length / finalSrTasks.length) * 100) : 0}
@@ -1821,17 +1826,18 @@ export default function Dashboard() {
           />
         </div>
 
-        {/* Step 5: Action Required: Candidate Feedback Link Generation */}
+        {/* Step 5: Action Required: Candidate Feedback Link Generation (Mirage controlled) */}
+        {candidateSagaEnabled && (
         <SectionCard
           title="🎉 Action Required: Generate Candidate Feedback Link"
-          subtitle="Tasks marked Done by TSE - You can now generate and send the feedback form to candidates"
+          subtitle="Tasks marked Done by TE - You can now generate and send the feedback form to candidates"
         >
           {feedbackReadyTasks.length === 0 ? (
             <div className="p-8 text-center bg-slate-50 dark:bg-white/5 rounded-2xl border border-dashed border-slate-200 dark:border-white/10">
               <Sparkles size={32} className="mx-auto text-slate-400 mb-2" />
               <div className="text-sm font-bold text-slate-800 dark:text-white">No feedback forms pending</div>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 max-w-sm mx-auto">
-                Once a TSE marks an assigned interview task as Done and submits completion remarks, the Feedback Link action will appear here.
+                Once a TE marks an assigned interview task as Done and submits completion remarks, the Feedback Link action will appear here.
               </p>
             </div>
           ) : (
@@ -1846,7 +1852,7 @@ export default function Dashboard() {
                       <span className="mono text-xs font-bold text-emerald-800 dark:text-emerald-300">{t.id}</span>
                       <TaskTypeBadge type={t.taskType || 'Interview'} />
                       <span className="px-2.5 py-0.5 rounded-full bg-emerald-600 text-white text-[10px] font-black uppercase tracking-wide">
-                        TSE Done
+                        TE Done
                       </span>
                     </div>
                     <div className="text-sm font-bold text-slate-900 dark:text-white">
@@ -1854,11 +1860,11 @@ export default function Dashboard() {
                     </div>
                     <div className="flex items-center gap-3 text-xs text-slate-600 dark:text-slate-300 flex-wrap">
                       <span>Client: <strong className="text-slate-800 dark:text-slate-200">{t.company || 'Client'}</strong></span>
-                      <span>· Completed By TSE: <strong className="text-indigo-600 dark:text-indigo-400">{t.assigneeName || t.techPerson || 'TSE'}</strong></span>
+                      <span>· Completed By TE: <strong className="text-indigo-600 dark:text-indigo-400">{t.assigneeName || t.techPerson || 'TE'}</strong></span>
                     </div>
                     {t.completionRemark && (
                       <div className="p-3 rounded-xl bg-white dark:bg-slate-900/60 border border-emerald-200 dark:border-emerald-800 text-xs text-emerald-950 dark:text-emerald-200">
-                        <strong className="text-emerald-800 dark:text-emerald-400">TSE Remarks: </strong>
+                        <strong className="text-emerald-800 dark:text-emerald-400">TE Remarks: </strong>
                         {t.completionRemark}
                       </div>
                     )}
@@ -1880,12 +1886,13 @@ export default function Dashboard() {
             </div>
           )}
         </SectionCard>
+        )}
 
-        {/* Tasks in progress with TSE */}
-        <SectionCard title="Active Tasks (Awaiting TSE Completion)" subtitle="Feedback link generation is locked until TSE finishes the task">
+        {/* Tasks in progress with TE */}
+        <SectionCard title="Active Tasks (Awaiting TE Completion)" subtitle="Feedback link generation is locked until TE finishes the task">
           {inProgressTasks.length === 0 ? (
             <div className="p-6 text-center text-xs text-slate-400">
-              No tasks currently in-progress with TSE.
+              No tasks currently in-progress with TE.
             </div>
           ) : (
             <div className="space-y-2.5">
@@ -1901,7 +1908,7 @@ export default function Dashboard() {
                       <TaskTypeBadge type={t.taskType || 'Interview'} />
                     </div>
                     <div className="text-slate-500">
-                      Assigned TSE: <strong className="text-slate-700 dark:text-slate-300">{t.assigneeName || t.techPerson || 'TSE'}</strong> · Due {t.dueDate}
+                      Assigned TE: <strong className="text-slate-700 dark:text-slate-300">{t.assigneeName || t.techPerson || 'TE'}</strong> · Due {t.dueDate}
                     </div>
                   </div>
                   <div className="flex items-center gap-2">

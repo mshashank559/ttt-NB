@@ -3,8 +3,8 @@
 export const ROLES = {
   upper_management: { id: 'upper_management', label: 'Upper Management', short: 'UM' },
   management: { id: 'management', label: 'Management', short: 'MG' },
-  tsm: { id: 'tsm', label: 'TSM', short: 'TSM' },
-  tse: { id: 'tse', label: 'TSE', short: 'TSE' },
+  tsm: { id: 'tsm', label: 'TM', short: 'TM' },
+  tse: { id: 'tse', label: 'TE', short: 'TE' },
   marketing_tl: { id: 'marketing_tl', label: 'Marketing TL', short: 'MTL' },
   marketing_sr: { id: 'marketing_sr', label: 'Marketing SR', short: 'MSR' },
   recruiter: { id: 'recruiter', label: 'Recruiter / POC', short: 'POC' },
