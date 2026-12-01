@@ -2,18 +2,20 @@ import React, { useState } from 'react';
 import { Bell, ClipboardList, UserRoundCheck, CheckCircle2, AlarmClock, Sparkles } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { PageHeader, SectionCard, EmptyState } from '../components/common';
+import { formatInterviewText } from '../data/mockData';
 
 const iconMap = { task: ClipboardList, interview: UserRoundCheck, completion: CheckCircle2, deadline: AlarmClock, system: Sparkles };
-const tabs = [
-  { k: 'all', label: 'All' },
-  { k: 'unread', label: 'Unread' },
-  { k: 'task', label: 'Tasks' },
-  { k: 'interview', label: 'Interviews' },
-  { k: 'system', label: 'System' },
-];
 
 export default function Notifications() {
-  const { notifications, markAllRead, markNotificationRead } = useApp();
+  const { notifications, markAllRead, markNotificationRead, candidateSagaEnabled } = useApp();
+  const mirageActive = !candidateSagaEnabled;
+  const tabs = [
+    { k: 'all', label: 'All' },
+    { k: 'unread', label: 'Unread' },
+    { k: 'task', label: 'Tasks' },
+    { k: 'interview', label: mirageActive ? 'Mock Interviews' : 'Interviews' },
+    { k: 'system', label: 'System' },
+  ];
   const [tab, setTab] = useState('all');
   const list = notifications.filter(n => tab === 'all' || (tab === 'unread' ? !n.read : n.type === tab));
 
@@ -37,10 +39,10 @@ export default function Notifications() {
                   <div className="h-10 w-10 rounded-xl bg-blue-100/80 border border-blue-200 flex items-center justify-center text-blue-700 shrink-0"><Icon size={18} /></div>
                   <div className="flex-1">
                     <div className="flex items-center gap-2">
-                      <span className="text-sm text-slate-900 font-bold">{n.title}</span>
+                      <span className="text-sm text-slate-900 font-bold">{formatInterviewText(n.title, mirageActive)}</span>
                       {!n.read && <span className="h-2 w-2 rounded-full bg-blue-600" />}
                     </div>
-                    <div className="text-xs text-slate-600 font-medium mt-1 leading-relaxed">{n.message}</div>
+                    <div className="text-xs text-slate-600 font-medium mt-1 leading-relaxed">{formatInterviewText(n.message, mirageActive)}</div>
                   </div>
                   <div className="text-xs text-slate-500 font-medium shrink-0">{n.time}</div>
                 </li>

@@ -14,8 +14,8 @@ const ACTION_LABELS = {
   UNLOCK_RATE_LIMITED: 'Rate Limit Triggered',
   MIRAGE_LOCKED: 'Mirage Manually Locked',
   SESSION_EXPIRED: 'Session Expired (Inactivity)',
-  CANDIDATE_SAGA_ENABLED: 'Candidate Saga Switched ON',
-  CANDIDATE_SAGA_DISABLED: 'Candidate Saga Switched OFF',
+  CANDIDATE_SAGA_ENABLED: 'Mirage Mode Switched OFF (Normal)',
+  CANDIDATE_SAGA_DISABLED: 'Mirage Mode Switched ON (Stealth)',
 };
 
 export default function MiragePage() {
@@ -64,10 +64,14 @@ export default function MiragePage() {
     return <Navigate to="/dashboard" replace />;
   }
 
+  const mirageActive = !candidateSagaEnabled;
+
   const handleToggle = async (checked) => {
     if (isToggling) return;
     setIsToggling(true);
-    await toggleCandidateSaga(checked);
+    // Mirage ON (checked=true) => candidate_saga_enabled=false (Stealth Active)
+    // Mirage OFF (checked=false) => candidate_saga_enabled=true (Normal Mode)
+    await toggleCandidateSaga(!checked);
     await loadAuditLogs();
     setIsToggling(false);
   };
@@ -127,57 +131,57 @@ export default function MiragePage() {
         <div
           data-testid="mirage-feature-card-candidate-saga"
           className={`p-5 rounded-2xl border transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${
-            candidateSagaEnabled
-              ? 'bg-emerald-50/40 border-emerald-200'
-              : 'bg-slate-50 border-slate-300'
+            mirageActive
+              ? 'bg-amber-50/50 border-amber-300'
+              : 'bg-emerald-50/40 border-emerald-200'
           }`}
         >
           <div className="flex items-start gap-3.5">
             <div
               className={`h-11 w-11 rounded-xl flex items-center justify-center shrink-0 border ${
-                candidateSagaEnabled
-                  ? 'bg-emerald-100 text-emerald-700 border-emerald-200'
-                  : 'bg-slate-200 text-slate-600 border-slate-300'
+                mirageActive
+                  ? 'bg-amber-100 text-amber-800 border-amber-300'
+                  : 'bg-emerald-100 text-emerald-700 border-emerald-200'
               }`}
             >
-              {candidateSagaEnabled ? <Eye size={20} /> : <EyeOff size={20} />}
+              {mirageActive ? <EyeOff size={20} /> : <Eye size={20} />}
             </div>
             <div>
               <div className="flex items-center gap-2.5 flex-wrap">
-                <h3 className="text-base font-bold text-slate-900">Candidate Saga</h3>
+                <h3 className="text-base font-bold text-slate-900">Mirage Mode (Global Masking &amp; Candidate Saga)</h3>
                 <span
                   data-testid="mirage-saga-status-badge"
                   className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${
-                    candidateSagaEnabled
-                      ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
-                      : 'bg-rose-100 text-rose-800 border-rose-300'
+                    mirageActive
+                      ? 'bg-amber-100 text-amber-900 border-amber-300'
+                      : 'bg-emerald-100 text-emerald-800 border-emerald-300'
                   }`}
                 >
                   <span
                     className={`w-1.5 h-1.5 rounded-full ${
-                      candidateSagaEnabled ? 'bg-emerald-600 animate-pulse' : 'bg-rose-600'
+                      mirageActive ? 'bg-amber-600 animate-pulse' : 'bg-emerald-600'
                     }`}
                   />
-                  {candidateSagaEnabled ? 'ON — ENABLED GLOBALLY' : 'OFF — HIDDEN & DISABLED'}
+                  {mirageActive ? 'ON — STEALTH ACTIVE' : 'OFF — NORMAL MODE'}
                 </span>
               </div>
               <p className="text-xs text-slate-600 mt-1 max-w-2xl leading-relaxed">
-                Globally control the availability and visibility of the Candidate Saga module across all dashboards, sidebars, feedback link generation, and candidate feedback forms. Turning this OFF silently hides the module while keeping every historical record intact.
+                Turn ON to globally hide Feedback, Analytics, Stars, Remarks, and Company Names and display &ldquo;Mock Interview&rdquo; across the app. Turn OFF anytime to restore everything back to normal without losing any data.
               </p>
             </div>
           </div>
 
           <div className="flex items-center gap-3 self-end sm:self-center shrink-0 bg-white px-4 py-2.5 rounded-xl border border-slate-200 shadow-2xs">
-            <span className={`text-xs font-bold ${!candidateSagaEnabled ? 'text-rose-700' : 'text-slate-400'}`}>
+            <span className={`text-xs font-bold ${!mirageActive ? 'text-emerald-700' : 'text-slate-400'}`}>
               OFF
             </span>
             <Switch
-              checked={candidateSagaEnabled}
+              checked={mirageActive}
               onCheckedChange={handleToggle}
               disabled={isToggling}
               data-testid="mirage-candidate-saga-toggle"
             />
-            <span className={`text-xs font-bold ${candidateSagaEnabled ? 'text-emerald-700' : 'text-slate-400'}`}>
+            <span className={`text-xs font-bold ${mirageActive ? 'text-amber-700' : 'text-slate-400'}`}>
               ON
             </span>
           </div>
@@ -238,7 +242,7 @@ export default function MiragePage() {
                     <td className="py-2.5 px-4 font-mono text-[11px]">
                       {typeof log.previousState === 'boolean' || typeof log.newState === 'boolean' ? (
                         <span className="text-slate-700">
-                          {log.previousState ? 'ON' : 'OFF'} → <strong>{log.newState ? 'ON' : 'OFF'}</strong>
+                          {!log.previousState ? 'ON' : 'OFF'} → <strong>{!log.newState ? 'ON' : 'OFF'}</strong>
                         </span>
                       ) : (
                         <span className="text-slate-400">—</span>

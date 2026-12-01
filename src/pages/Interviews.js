@@ -3,7 +3,7 @@ import { motion } from 'framer-motion';
 import { Shield, UserRound, Calendar, X } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { PageHeader, StatusBadge, SectionCard, EmptyState, KpiCard, Pagination } from '../components/common';
-import { INTERVIEW_STATUSES, roleIsMarketing } from '../data/mockData';
+import { INTERVIEW_STATUSES, roleIsMarketing, formatInterviewText } from '../data/mockData';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '../components/ui/dialog';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui/select';
 import { formatTaskDate, formatTaskDuration } from './Tasks';
@@ -32,7 +32,8 @@ const stageTint = {
 const OUTCOMES = ['Selected', 'Rejected', 'On Hold', 'Next Round', 'No Show', 'Offer Released', 'Joined'];
 
 const EvaluationModal = ({ interview, onClose }) => {
-  const { submitInterviewFeedback, updateInterviewOutcome } = useApp();
+  const { submitInterviewFeedback, updateInterviewOutcome, candidateSagaEnabled } = useApp();
+  const mirageActive = !candidateSagaEnabled;
   const [stage, setStage] = useState('Scheduled');
   const [outcome, setOutcome] = useState('Selected');
 
@@ -71,10 +72,10 @@ const EvaluationModal = ({ interview, onClose }) => {
             </div>
             <div>
               <DialogTitle className="text-slate-900 text-base font-bold">
-                Interview {interview.id}{interview.candidateName ? ` — ${interview.candidateName}` : ''}
+                {mirageActive ? 'Mock Interview' : 'Interview'} {interview.id}{interview.candidateName ? ` — ${interview.candidateName}` : ''}
               </DialogTitle>
               <DialogDescription className="text-slate-500 text-xs mt-0.5">
-                {interview.company ? `${interview.company} · ` : ''}{interview.position || interview.technology || 'Candidate'} · {interview.date} {interview.time || ''}
+                {!mirageActive && interview.company ? `${interview.company} · ` : ''}{interview.position || interview.technology || 'Candidate'} · {interview.date} {interview.time || ''}
               </DialogDescription>
             </div>
           </div>
@@ -91,7 +92,7 @@ const EvaluationModal = ({ interview, onClose }) => {
                 <SelectValue />
               </SelectTrigger>
               <SelectContent className="bg-white border-slate-200 text-slate-900">
-                {STAGES.map(s => <SelectItem key={s} value={s}>{s}</SelectItem>)}
+                {STAGES.map(s => <SelectItem key={s} value={s}>{formatInterviewText(s, mirageActive)}</SelectItem>)}
               </SelectContent>
             </Select>
           </div>
@@ -100,7 +101,7 @@ const EvaluationModal = ({ interview, onClose }) => {
           {!isRejectedOrHold && (
             <div>
               <label className="text-xs uppercase tracking-wider text-slate-700 font-bold flex items-center justify-between mb-1.5">
-                <span>Interview Outcome</span>
+                <span>{mirageActive ? 'Mock Interview Outcome' : 'Interview Outcome'}</span>
                 {isCompletedStage && (
                   <span className="text-[10px] text-emerald-700 font-bold uppercase tracking-wider bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
                     Active
@@ -177,7 +178,8 @@ export const getLocalDateStr = (d = new Date()) => {
 };
 
 export default function Interviews() {
-  const { visibleInterviews, currentRole, currentUser, users, tasks } = useApp();
+  const { visibleInterviews, currentRole, currentUser, users, tasks, candidateSagaEnabled } = useApp();
+  const mirageActive = !candidateSagaEnabled;
   const [active, setActive] = useState(null);
   const [statusFilter, setStatusFilter] = useState('all');
   const [teamFilter, setTeamFilter] = useState('all');
@@ -393,7 +395,7 @@ export default function Interviews() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Interview Pipeline"
+        title={mirageActive ? "Mock Interview Pipeline" : "Interview Pipeline"}
         subtitle={isMk ? 'All candidate identities are anonymized by policy.' : 'TE hiring pipeline across stages.'}
       />
       <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-7 gap-3">
@@ -409,10 +411,10 @@ export default function Interviews() {
         title="Filter"
         subtitle={
           isTodayActive
-            ? `Today's Interviews — Showing ${filtered.length} of ${(visibleInterviews || []).length} total recorded`
+            ? `Today's ${mirageActive ? 'Mock Interviews' : 'Interviews'} — Showing ${filtered.length} of ${(visibleInterviews || []).length} total recorded`
             : isAllDatesActive
-            ? `All Dates — Showing all ${(visibleInterviews || []).length} interviews`
-            : `Date: ${selectedDate} — Showing ${filtered.length} of ${(visibleInterviews || []).length} interviews`
+            ? `All Dates — Showing all ${(visibleInterviews || []).length} ${mirageActive ? 'mock interviews' : 'interviews'}`
+            : `Date: ${selectedDate} — Showing ${filtered.length} of ${(visibleInterviews || []).length} ${mirageActive ? 'mock interviews' : 'interviews'}`
         }
         actions={
           <div className="flex items-center gap-2.5 flex-wrap">
@@ -495,7 +497,7 @@ export default function Interviews() {
               </SelectTrigger>
               <SelectContent className="bg-white border-slate-200 text-slate-900">
                 <SelectItem value="all">All statuses</SelectItem>
-                {INTERVIEW_STATUSES.map(s => <SelectItem key={s} value={s}>{s}</SelectItem>)}
+                {INTERVIEW_STATUSES.map(s => <SelectItem key={s} value={s}>{formatInterviewText(s, mirageActive)}</SelectItem>)}
               </SelectContent>
             </Select>
           </div>
@@ -513,12 +515,12 @@ export default function Interviews() {
             return (
               <div key={stage} data-testid={`kanban-col-${stage.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`} className={`kanban-col rounded-xl bg-slate-50/70 border border-slate-200 ${stageTint[stage]} border-l-4 p-3 flex flex-col h-[580px] max-h-[580px]`}>
                 <div className="flex items-center justify-between mb-3 shrink-0">
-                  <div className="text-xs font-bold text-slate-900 truncate mr-1" title={stage}>{stage}</div>
+                  <div className="text-xs font-bold text-slate-900 truncate mr-1" title={formatInterviewText(stage, mirageActive)}>{formatInterviewText(stage, mirageActive)}</div>
                   <span className="text-xs tabular-nums text-slate-700 px-2 py-0.5 rounded-full bg-slate-200/70 font-semibold shrink-0">{items.length}</span>
                 </div>
                 <div className="space-y-2.5 overflow-y-auto pr-1.5 custom-scrollbar flex-1 min-h-0">
                   {items.length === 0 ? (
-                    <div className="text-xs text-slate-400 italic px-2 py-6 text-center">No interviews</div>
+                    <div className="text-xs text-slate-400 italic px-2 py-6 text-center">{mirageActive ? 'No mock interviews' : 'No interviews'}</div>
                   ) : items.map(i => {
                     const interviewer = users.find(u => u.id === i.interviewerId);
                     return (
@@ -537,7 +539,7 @@ export default function Interviews() {
                           {isMk ? i.id : i.candidateName}
                         </div>
                         <div className="mt-1 text-xs text-slate-600">
-                          {i.company ? <span className="font-semibold text-slate-800">{i.company} · </span> : null}
+                          {!mirageActive && i.company ? <span className="font-semibold text-slate-800">{i.company} · </span> : null}
                           {i.position} · {i.date} {i.time}
                         </div>
                         {i.interviewOutcome && !['Rejected', 'Hold'].includes(i.status) && (
@@ -570,16 +572,20 @@ export default function Interviews() {
       </SectionCard>
       
       <SectionCard
-        title="Interview Queue & Evaluations"
-        subtitle={isMk ? "Candidate identities are anonymized per policy. Click any row to evaluate or change stage." : "In-scope interviews. Click any row to view details, evaluate, or update status."}
+        title={mirageActive ? "Mock Interview Queue & Evaluations" : "Interview Queue & Evaluations"}
+        subtitle={isMk
+          ? "Candidate identities are anonymized per policy. Click any row to evaluate or change stage."
+          : (mirageActive
+            ? "In-scope mock interviews. Click any row to view details, evaluate, or update status."
+            : "In-scope interviews. Click any row to view details, evaluate, or update status.")}
       >
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
             <thead>
               <tr className="text-left text-xs text-slate-600 uppercase tracking-wider border-b border-slate-200 font-semibold">
-                <th className="py-2.5">Interview ID</th>
+                <th className="py-2.5">{mirageActive ? 'Mock Interview ID' : 'Interview ID'}</th>
                 <th>Candidate</th>
-                <th>Company</th>
+                {!mirageActive && <th>Company</th>}
                 <th>Position</th>
                 <th>Date</th>
                 <th>Duration</th>
@@ -591,13 +597,15 @@ export default function Interviews() {
             <tbody className="divide-y divide-slate-100">
               {filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="py-8 text-center text-xs text-slate-400 italic">No interviews found for this filter.</td>
+                  <td colSpan={mirageActive ? 8 : 9} className="py-8 text-center text-xs text-slate-400 italic">
+                    {mirageActive ? 'No mock interviews found for this filter.' : 'No interviews found for this filter.'}
+                  </td>
                 </tr>
               ) : paginatedTableItems.map(i => (
                 <tr key={i.id} className="border-b border-slate-100 hover:bg-slate-50 cursor-pointer transition-colors" onClick={() => setActive(i)}>
                   <td className="py-2.5 mono text-xs text-blue-700 font-semibold">{i.id}</td>
                   <td className="text-slate-900 font-medium text-xs">{i.candidateName || i.title?.split('—')?.[0]?.trim() || i.id}</td>
-                  <td className="text-slate-700 font-medium text-xs">{i.company || '—'}</td>
+                  {!mirageActive && <td className="text-slate-700 font-medium text-xs">{i.company || '—'}</td>}
                   <td className="text-slate-900 font-medium text-xs">{i.position}</td>
                   <td className="text-slate-700 text-xs whitespace-nowrap font-medium">{formatTaskDate(i)}</td>
                   <td className="text-slate-800 text-xs whitespace-nowrap font-semibold">{formatTaskDuration(i)}</td>

@@ -10,7 +10,7 @@ import { toast } from 'sonner';
 import { ResponsiveContainer, AreaChart, Area, XAxis, YAxis, Tooltip as RTooltip, CartesianGrid, BarChart, Bar, PieChart, Pie, Cell, LineChart, Line } from 'recharts';
 import { useApp } from '../context/AppContext';
 import { KpiCard, PageHeader, StatusBadge, TaskTypeBadge, SectionCard, EmptyState, ArcGaugeCard, NeumorphicMetricCard, CircularProgressRing } from '../components/common';
-import { ROLES, USERS, TECH_SUPPORT_TEAM, getInterviewTimingMeta, getSmartTseRecommendations, roleIsMarketing, getTseRealName, getTseCodeName, getTseId, sortTasksByInterviewPriority, isExternalRecord } from '../data/mockData';
+import { ROLES, USERS, TECH_SUPPORT_TEAM, getInterviewTimingMeta, getSmartTseRecommendations, roleIsMarketing, getTseRealName, getTseCodeName, getTseId, sortTasksByInterviewPriority, isExternalRecord, formatDisplayTaskType, formatDisplayTaskTitle, formatInterviewText } from '../data/mockData';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '../components/ui/dialog';
 import { Input } from '../components/ui/input';
 import { Textarea } from '../components/ui/textarea';
@@ -65,10 +65,10 @@ const priorityDistribution = (tasks = []) => {
   return ['Urgent','High','Medium','Low'].map(p => ({ name: p, value: counts[p] || 0 }));
 };
 
-const InterviewFunnel = ({ interviews = [] }) => {
+const InterviewFunnel = ({ interviews = [], mirageActive = false }) => {
   const list = Array.isArray(interviews) ? interviews : [];
   const stages = ['Scheduled', 'Interview Rescheduled', 'Interview Completed - Feedback Received', 'Cleared'];
-  const data = stages.map(s => ({ name: s, value: list.filter(i => i.status === s).length }));
+  const data = stages.map(s => ({ name: formatInterviewText(s, mirageActive), value: list.filter(i => i.status === s).length }));
   const max = Math.max(...data.map(d => d.value), 1);
   return (
     <div className="space-y-2.5">
@@ -89,6 +89,7 @@ const InterviewFunnel = ({ interviews = [] }) => {
 
 export default function Dashboard() {
   const { currentRole, currentUser, tasks, rawTasks, visibleInterviews, interviews, users, feedbacks, slaTickets, updateSlaTicket, assignMarketingSr, reassignTask, candidateSagaEnabled } = useApp();
+  const mirageActive = !candidateSagaEnabled;
   const navigate = useNavigate();
 
   const [selectedWorkloadDate, setSelectedWorkloadDate] = useState(() => new Date().toISOString().slice(0, 10));
@@ -244,7 +245,7 @@ export default function Dashboard() {
       <div className="space-y-6">
         <PageHeader
           title="External Portal Dashboard"
-          subtitle={`Welcome, ${currentUser?.name || 'Manpatel'}. Track your external recruitment & interview support requests.`}
+          subtitle={formatInterviewText(`Welcome, ${currentUser?.name || 'Manpatel'}. Track your external recruitment & interview support requests.`, mirageActive)}
           actions={
             <button
               data-testid="create-ext-task-btn"
@@ -319,7 +320,7 @@ export default function Dashboard() {
         {/* My External Tasks Queue */}
         <SectionCard
           title="Recent External Tasks"
-          subtitle="Real-time status of candidate interview assistance"
+          subtitle={formatInterviewText("Real-time status of candidate interview assistance", mirageActive)}
           actions={
             <button
               onClick={() => navigate('/tasks')}
@@ -340,7 +341,7 @@ export default function Dashboard() {
                 <thead className="bg-slate-50 border-y border-slate-200 text-xs font-semibold text-slate-500 uppercase tracking-wider">
                   <tr>
                     <th className="py-3 px-4">Candidate &amp; ID</th>
-                    <th className="py-3 px-4">Company &amp; Role</th>
+                    <th className="py-3 px-4">{mirageActive ? 'Role' : 'Company & Role'}</th>
                     <th className="py-3 px-4">Type</th>
                     <th className="py-3 px-4">Assigned TE</th>
                     <th className="py-3 px-4">Status</th>
@@ -354,16 +355,16 @@ export default function Dashboard() {
                     return (
                       <tr key={t.id} className="hover:bg-slate-50/70 transition-colors">
                         <td className="py-3 px-4">
-                          <div className="font-bold text-slate-900">{t.candidateName || t.title}</div>
+                          <div className="font-bold text-slate-900">{mirageActive ? (t.candidateName || formatDisplayTaskTitle(t, true)) : (t.candidateName || t.title)}</div>
                           <div className="mono text-[10px] text-blue-600">{t.id}</div>
                         </td>
                         <td className="py-3 px-4">
-                          <div className="text-xs font-medium text-slate-900">{t.companyName || t.company || '—'}</div>
+                          {!mirageActive && <div className="text-xs font-medium text-slate-900">{t.companyName || t.company || '—'}</div>}
                           <div className="text-[11px] text-slate-500">{t.position || 'Technical Support'}</div>
                         </td>
                         <td className="py-3 px-4">
                           <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-slate-100 text-slate-700 border border-slate-200">
-                            {t.taskType || 'Interview'}
+                            {formatDisplayTaskType(t.taskType || 'Interview', mirageActive)}
                           </span>
                         </td>
                         <td className="py-3 px-4">
@@ -519,7 +520,7 @@ export default function Dashboard() {
               </div>
             )}
           </SectionCard>
-          <SectionCard title="Interview Funnel" subtitle="Pipeline progression stages"><InterviewFunnel interviews={visibleInterviews} /></SectionCard>
+          <SectionCard title={mirageActive ? "Mock Interview Funnel" : "Interview Funnel"} subtitle="Pipeline progression stages"><InterviewFunnel interviews={visibleInterviews} mirageActive={mirageActive} /></SectionCard>
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
@@ -539,7 +540,7 @@ export default function Dashboard() {
                   <div className="text-xl font-bold text-amber-600 dark:text-amber-400 tabular-nums mt-0.5">{Math.round(totals.pending * (i===2?1:i===0?0.7:0.3))}</div>
                 </div>
                 <div className="p-3 rounded-xl bg-slate-50 dark:bg-white/5 border border-slate-200 dark:border-white/5">
-                  <div className="text-xs text-slate-500 dark:text-slate-400 font-medium">Interviews</div>
+                  <div className="text-xs text-slate-500 dark:text-slate-400 font-medium">{mirageActive ? 'Mock Interviews' : 'Interviews'}</div>
                   <div className="text-xl font-bold text-blue-600 dark:text-blue-400 tabular-nums mt-0.5">{Math.round((visibleInterviews || []).length * (i===2?1:i===0?0.4:0.6))}</div>
                 </div>
               </div>
@@ -789,7 +790,7 @@ export default function Dashboard() {
               </div>
               <div>
                 <div className="font-bold text-sm flex items-center gap-2">
-                  <span>URGENT: Interview starting within 30 minutes!</span>
+                  <span>URGENT: {mirageActive ? 'Mock Interview' : 'Interview'} starting within 30 minutes!</span>
                   <span className="px-2 py-0.5 rounded-full bg-white text-rose-700 text-[10px] font-black uppercase">Urgent SLA</span>
                 </div>
                 <div className="text-xs text-rose-100 mt-0.5">
@@ -811,7 +812,7 @@ export default function Dashboard() {
             <div className="flex items-center gap-2.5 text-xs font-semibold">
               <Clock3 size={18} className="text-white shrink-0" />
               <span>
-                Elevated Priority: Interview starting within 60 mins for <strong>{elevatedInterviews[0].candidateName}</strong> (TE: {elevatedInterviews[0].techPerson}) at <strong>{getInterviewTimingMeta(elevatedInterviews[0].interviewDateTime).estFormatted}</strong>
+                Elevated Priority: {mirageActive ? 'Mock Interview' : 'Interview'} starting within 60 mins for <strong>{elevatedInterviews[0].candidateName}</strong> (TE: {elevatedInterviews[0].techPerson}) at <strong>{getInterviewTimingMeta(elevatedInterviews[0].interviewDateTime).estFormatted}</strong>
               </span>
             </div>
             <button onClick={() => navigate('/tasks')} className="px-3 py-1 rounded-lg bg-white text-amber-800 text-xs font-bold hover:bg-amber-50 shrink-0">
@@ -1085,7 +1086,7 @@ export default function Dashboard() {
                       <thead>
                         <tr className="bg-slate-100 text-slate-600 border-b border-slate-200 text-left">
                           <th className="p-2">Date</th>
-                          <th className="p-2">Company</th>
+                          {!mirageActive && <th className="p-2">Company</th>}
                           <th className="p-2">Assigned TE</th>
                           <th className="p-2">Task</th>
                           <th className="p-2">Status</th>
@@ -1095,9 +1096,9 @@ export default function Dashboard() {
                         {candidateHistoryResult.tasks.map((t, idx) => (
                           <tr key={idx} className="border-b border-slate-100">
                             <td className="p-2 mono">{t.date || t.dueDate}</td>
-                            <td className="p-2 font-semibold text-slate-800">{t.companyName}</td>
+                            {!mirageActive && <td className="p-2 font-semibold text-slate-800">{t.companyName}</td>}
                             <td className="p-2 font-medium text-blue-700">{t.techPerson}</td>
-                            <td className="p-2">{t.taskType || t.category}</td>
+                            <td className="p-2">{formatDisplayTaskType(t.taskType || t.category, mirageActive)}</td>
                             <td className="p-2"><StatusBadge value={t.status} /></td>
                           </tr>
                         ))}
@@ -1132,7 +1133,7 @@ export default function Dashboard() {
                   <th className="font-bold">Task</th>
                   <th className="font-bold">Candidate Name</th>
                   <th className="font-bold">Position</th>
-                  <th className="font-bold">Company</th>
+                  {!mirageActive && <th className="font-bold">Company</th>}
                   <th className="font-bold">Status</th>
                   <th className="font-bold text-right">Assign TE</th>
                 </tr>
@@ -1185,11 +1186,11 @@ export default function Dashboard() {
                       </td>
                       <td><TaskTypeBadge value={t.taskType || t.category} /></td>
                       <td className="py-2.5">
-                        <div className="font-bold text-slate-900 dark:text-white">{t.candidateName || t.title}</div>
+                        <div className="font-bold text-slate-900 dark:text-white">{mirageActive ? (t.candidateName || formatDisplayTaskTitle(t, true)) : (t.candidateName || t.title)}</div>
                         <div className="mono text-[10px] text-blue-600 dark:text-blue-400 font-semibold">{t.id}</div>
                       </td>
                       <td className="text-xs text-slate-600 dark:text-slate-400">{t.position || '—'}</td>
-                      <td className="text-xs font-medium text-slate-800 dark:text-slate-200">{t.companyName || '—'}</td>
+                      {!mirageActive && <td className="text-xs font-medium text-slate-800 dark:text-slate-200">{t.companyName || '—'}</td>}
                       <td><StatusBadge value={t.status} /></td>
                       <td className="py-2.5 text-right" onClick={(e) => e.stopPropagation()}>
                         <div className="flex items-center justify-end">
@@ -1357,7 +1358,7 @@ export default function Dashboard() {
                 <Clock3 size={22} className="text-white" />
               </div>
               <div>
-                <div className="font-extrabold text-sm">Upcoming Interview in &lt; 30 Minutes!</div>
+                <div className="font-extrabold text-sm">Upcoming {mirageActive ? 'Mock Interview' : 'Interview'} in &lt; 30 Minutes!</div>
                 <div className="text-xs text-amber-100 mt-0.5">
                   Candidate: <strong>{myUrgentInterview.candidateName}</strong> · Position: <strong>{myUrgentInterview.position}</strong> · Scheduled EST: <strong>{getInterviewTimingMeta(myUrgentInterview.interviewDateTime).estFormatted}</strong>
                 </div>
@@ -1426,7 +1427,7 @@ export default function Dashboard() {
                     <span className="mono text-blue-700 dark:text-blue-400 font-bold">{t.id}</span>
                     <StatusBadge value={t.status} />
                   </div>
-                  <div className="mt-2 text-sm font-bold text-slate-900 dark:text-white line-clamp-2">{t.title}</div>
+                  <div className="mt-2 text-sm font-bold text-slate-900 dark:text-white line-clamp-2">{formatDisplayTaskTitle(t, mirageActive)}</div>
                   <div className="mt-3 pt-2 border-t border-slate-100 dark:border-white/5 flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
                     <span>Due {t.dueDate}</span>
                     <StatusBadge value={t.priority} />
@@ -1584,7 +1585,7 @@ export default function Dashboard() {
         <div className={`grid grid-cols-2 ${candidateSagaEnabled ? 'sm:grid-cols-4' : 'sm:grid-cols-2'} gap-4`}>
           <NeumorphicMetricCard
             testid="kpi-tl-interviews"
-            label="Team Interviews"
+            label={mirageActive ? "Team Mock Interviews" : "Team Interviews"}
             value={teamInterviews.length}
             subValue="Pipeline Total"
             percentage={100}
@@ -1650,11 +1651,11 @@ export default function Dashboard() {
                       </span>
                     </div>
                     <div className="text-sm font-bold text-slate-900 dark:text-white">
-                      {t.title}
+                      {formatDisplayTaskTitle(t, mirageActive)}
                     </div>
                     <div className="flex items-center gap-3 text-xs text-slate-500 dark:text-slate-400 flex-wrap">
                       <span>Candidate: <strong className="text-slate-700 dark:text-slate-200">{t.candidateName || 'Candidate'}</strong></span>
-                      {t.company && <span>· Client: <strong className="text-slate-700 dark:text-slate-200">{t.company}</strong></span>}
+                      {!mirageActive && t.company && <span>· Client: <strong className="text-slate-700 dark:text-slate-200">{t.company}</strong></span>}
                       <span>· Assigned TE: <strong className="text-indigo-600 dark:text-indigo-400">{t.assigneeName || t.techPerson || 'TE'}</strong></span>
                     </div>
                   </div>
@@ -1702,7 +1703,7 @@ export default function Dashboard() {
                   <th className="font-bold">Assigned TE</th>
                   <th className="font-bold">Senior Recruiter</th>
                   <th className="font-bold">Status</th>
-                  <th className="font-bold">TE Remarks</th>
+                  {!mirageActive && <th className="font-bold">TE Remarks</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-white/5">
@@ -1710,8 +1711,8 @@ export default function Dashboard() {
                   <tr key={t.id} className="border-b border-slate-100 dark:border-white/5 hover:bg-slate-50 dark:hover:bg-white/5 transition-colors">
                     <td className="py-2.5 mono text-xs text-blue-700 dark:text-blue-400 font-bold">{t.id}</td>
                     <td>
-                      <div className="font-medium text-slate-900 dark:text-white">{t.candidateName || t.title}</div>
-                      <div className="text-[11px] text-slate-400">{t.company || t.title}</div>
+                      <div className="font-medium text-slate-900 dark:text-white">{mirageActive ? (t.candidateName || formatDisplayTaskTitle(t, true)) : (t.candidateName || t.title)}</div>
+                      {!mirageActive && <div className="text-[11px] text-slate-400">{t.company || t.title}</div>}
                     </td>
                     <td><TaskTypeBadge type={t.taskType || 'Interview'} /></td>
                     <td className="text-xs font-semibold text-indigo-600 dark:text-indigo-400">{t.assigneeName || t.techPerson || 'TE'}</td>
@@ -1723,9 +1724,11 @@ export default function Dashboard() {
                       )}
                     </td>
                     <td><StatusBadge value={t.status} /></td>
-                    <td className="text-xs text-slate-600 dark:text-slate-300 max-w-[200px] truncate">
-                      {t.completionRemark || '—'}
-                    </td>
+                    {!mirageActive && (
+                      <td className="text-xs text-slate-600 dark:text-slate-300 max-w-[200px] truncate">
+                        {t.completionRemark || '—'}
+                      </td>
+                    )}
                   </tr>
                 ))}
               </tbody>
@@ -1924,7 +1927,7 @@ export default function Dashboard() {
                   <div className="space-y-0.5">
                     <div className="flex items-center gap-2">
                       <span className="mono font-bold text-blue-600 dark:text-blue-400">{t.id}</span>
-                      <span className="font-bold text-slate-800 dark:text-white">{t.candidateName || t.title}</span>
+                      <span className="font-bold text-slate-800 dark:text-white">{mirageActive ? (t.candidateName || formatDisplayTaskTitle(t, true)) : (t.candidateName || t.title)}</span>
                       <TaskTypeBadge type={t.taskType || 'Interview'} />
                     </div>
                     <div className="text-slate-500">

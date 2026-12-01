@@ -453,7 +453,7 @@ export const Settings = () => {
 };
 
 export const Profile = () => {
-  const { currentUser, tasks, userAvatar } = useApp();
+  const { currentUser, tasks, userAvatar, candidateSagaEnabled } = useApp();
   const [avatarModalOpen, setAvatarModalOpen] = useState(false);
   if (!currentUser) return null;
   const myTasks = tasks.filter(t => t.assigneeId === currentUser.id);
@@ -495,7 +495,7 @@ export const Profile = () => {
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
         <KpiCard label="Tasks completed" value={completed} icon={UserIcon} />
         <KpiCard label="Completion rate" value={`${rate}%`} icon={Shield} />
-        <KpiCard label="Interviews" value={6} icon={UserIcon} />
+        <KpiCard label={candidateSagaEnabled ? 'Interviews' : 'Mock Interviews'} value={6} icon={UserIcon} />
         <KpiCard label="Productivity" value="A+" icon={SettingsIcon} />
       </div>
       <AvatarPickerModal open={avatarModalOpen} onOpenChange={setAvatarModalOpen} />

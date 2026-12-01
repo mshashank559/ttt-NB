@@ -5,6 +5,7 @@ import AiEnergyOrb from './AiEnergyOrb';
 import { useApp } from '../context/AppContext';
 import { askNbAi } from '../services/groqService';
 import { buildOperationalDatabaseSnapshot, generateLocalDashboardAnswer } from '../services/dashboardDataAggregator';
+import { formatInterviewText } from '../data/mockData';
 
 // Clean text formatter that removes raw ** and highlights text cleanly
 const formatMessageText = (text) => {
@@ -31,7 +32,8 @@ const formatMessageText = (text) => {
 };
 
 export default function NbAiPanel({ isOpen, onClose }) {
-  const { tasks, visibleInterviews, interviews, users, currentUser, currentRole, feedbacks, isMirageAuthorized, verifyMirageTrigger } = useApp();
+  const { tasks, visibleInterviews, interviews, users, currentUser, currentRole, feedbacks, isMirageAuthorized, verifyMirageTrigger, candidateSagaEnabled } = useApp();
+  const mirageActive = !candidateSagaEnabled;
   const salutation = currentUser?.name || 'there';
 
   const [messages, setMessages] = useState(() => [
@@ -84,11 +86,16 @@ export default function NbAiPanel({ isOpen, onClose }) {
     setInputText('');
     setIsThinking(true);
 
-    // Compute live operational database snapshot in real-time
+    // Compute live operational database snapshot in real-time (mask restricted fields if Mirage Stealth is ON)
+    const rawIv = (interviews && interviews.length) ? interviews : (visibleInterviews || []);
     const snapshotData = buildOperationalDatabaseSnapshot({
-      tasks,
-      feedbacks,
-      interviews: (interviews && interviews.length) ? interviews : (visibleInterviews || []),
+      tasks: mirageActive
+        ? (tasks || []).map(({ companyName, company, remark, completionRemark, ...rest }) => ({ ...rest, title: formatInterviewText(rest.candidateName || rest.title, true) }))
+        : tasks,
+      feedbacks: mirageActive ? [] : feedbacks,
+      interviews: mirageActive
+        ? rawIv.map(({ company, companyName, ...rest }) => rest)
+        : rawIv,
       users,
       currentUser,
       currentRole,
@@ -110,7 +117,7 @@ export default function NbAiPanel({ isOpen, onClose }) {
       const aiMsg = {
         id: `ai-${Date.now()}`,
         sender: 'ai',
-        text: answer,
+        text: formatInterviewText(answer, mirageActive),
         time: 'Just now',
       };
       setMessages(prev => [...prev, aiMsg]);
@@ -120,7 +127,7 @@ export default function NbAiPanel({ isOpen, onClose }) {
       const aiMsg = {
         id: `ai-${Date.now()}`,
         sender: 'ai',
-        text: fallbackAnswer,
+        text: formatInterviewText(fallbackAnswer, mirageActive),
         time: 'Just now',
       };
       setMessages(prev => [...prev, aiMsg]);
@@ -133,7 +140,7 @@ export default function NbAiPanel({ isOpen, onClose }) {
 
   const quickPrompts = [
     'Who is best TE member?',
-    'Interview Clear Rate?',
+    mirageActive ? 'Mock Interview Clear Rate?' : 'Interview Clear Rate?',
     'Overdue tasks summary',
     'Amber Afreen task status',
   ];

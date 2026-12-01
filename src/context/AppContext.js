@@ -998,7 +998,7 @@ export const AppProvider = ({ children }) => {
         setMirageSession(refreshed);
         try { sessionStorage.setItem('ttt_mirage_session', JSON.stringify(refreshed)); } catch (e) {}
       }
-      toast.success(`Candidate Saga globally switched ${nextEnabled ? 'ON' : 'OFF'}.`);
+      toast.success(`Mirage Mode globally switched ${!nextEnabled ? 'ON (Stealth Active)' : 'OFF (Normal Mode)'}.`);
       return { ok: true, candidate_saga_enabled: Boolean(data.candidate_saga_enabled) };
     } catch (err) {
       setCandidateSagaEnabled(prevVal);

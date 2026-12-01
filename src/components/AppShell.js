@@ -11,7 +11,7 @@ import AvatarPickerModal from './AvatarPickerModal';
 import NbAiPanel from './NbAiPanel';
 import MirageAuthModal from './MirageAuthModal';
 import { useApp } from '../context/AppContext';
-import { ROLES, permissionsByRole, sortTasksByInterviewPriority } from '../data/mockData';
+import { ROLES, permissionsByRole, sortTasksByInterviewPriority, formatDisplayTaskTitle, formatInterviewText } from '../data/mockData';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from './ui/tooltip';
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel,
@@ -77,13 +77,18 @@ const Sidebar = ({ mobile, onClose, onOpenAvatarModal }) => {
   const collapsed = !mobile && sidebarCollapsed;
 
   const sections = useMemo(() => {
+    const mirageActive = !candidateSagaEnabled;
     const baseSections = NAV_SECTIONS.map(sec => ({
       ...sec,
       items: sec.items.filter(it => {
         if (!allowed.includes(it.key)) return false;
-        if (!candidateSagaEnabled && (it.key === 'feedback' || it.key === 'analytics')) return false;
+        if (mirageActive && (it.key === 'feedback' || it.key === 'analytics')) return false;
         return true;
-      }),
+      }).map(it => (
+        mirageActive && it.key === 'interviews'
+          ? { ...it, label: 'Mock Interviews' }
+          : it
+      )),
     })).filter(sec => sec.items.length);
 
     if (mirageUnlocked && isMirageAuthorized) {
@@ -316,6 +321,7 @@ const Sidebar = ({ mobile, onClose, onOpenAvatarModal }) => {
 
 const CommandPalette = () => {
   const { cmdOpen, setCmdOpen, tasks, visibleInterviews, users, currentRole, candidateSagaEnabled } = useApp();
+  const mirageActive = !candidateSagaEnabled;
   const navigate = useNavigate();
 
   useEffect(() => {
@@ -333,35 +339,37 @@ const CommandPalette = () => {
 
   return (
     <CommandDialog open={cmdOpen} onOpenChange={setCmdOpen}>
-      <CommandInput placeholder="Search tasks, interviews, people, actions..." data-testid="command-input" />
+      <CommandInput placeholder={mirageActive ? "Search tasks, mock interviews, people, actions..." : "Search tasks, interviews, people, actions..."} data-testid="command-input" />
       <CommandList>
         <CommandEmpty>No results found.</CommandEmpty>
         <CommandGroup heading="Navigate">
           {permissionsByRole[currentRole]?.filter(mod => candidateSagaEnabled || (mod !== 'feedback' && mod !== 'analytics')).map(mod => (
-            <CommandItem key={mod} onSelect={() => go(`/${mod}`)}>Go to {mod}</CommandItem>
+            <CommandItem key={mod} onSelect={() => go(`/${mod}`)}>
+              Go to {mirageActive && mod === 'interviews' ? 'mock interviews' : mod}
+            </CommandItem>
           ))}
         </CommandGroup>
         <CommandGroup heading="Tasks">
           {(tasks || []).slice(0, 150).map(t => (
             <CommandItem
               key={t.id}
-              value={`${t.id} ${t.title || ''} ${t.candidateName || ''} ${t.companyName || ''} ${t.status || ''} ${t.techPerson || ''} ${t.interviewRound || t.interview_round || ''}`}
+              value={`${t.id} ${formatDisplayTaskTitle(t, mirageActive)} ${t.candidateName || ''} ${mirageActive ? '' : (t.companyName || '')} ${formatInterviewText(t.status || '', mirageActive)} ${t.techPerson || ''} ${t.interviewRound || t.interview_round || ''}`}
               onSelect={() => go('/tasks')}
             >
               <span className="mono text-xs text-blue-500 dark:text-blue-300 mr-2 font-bold">{t.id}</span>
-              <span className="font-medium">{t.candidateName || t.title}</span>
+              <span className="font-medium">{mirageActive ? (t.candidateName || formatDisplayTaskTitle(t, true)) : (t.candidateName || t.title)}</span>
               {t.status && (
                 <span className={`ml-2 text-[10px] px-1.5 py-0.5 rounded font-bold ${t.status === 'Done' ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300' : 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300'}`}>
-                  {t.status}
+                  {formatInterviewText(t.status, mirageActive)}
                 </span>
               )}
             </CommandItem>
           ))}
         </CommandGroup>
-        <CommandGroup heading="Interviews">
+        <CommandGroup heading={mirageActive ? "Mock Interviews" : "Interviews"}>
           {visibleInterviews.slice(0, 6).map(i => (
             <CommandItem key={i.id} onSelect={() => go('/interviews')}>
-              <span className="mono text-xs text-blue-300 mr-2">{i.id}</span>{i.position} • {i.status}
+              <span className="mono text-xs text-blue-300 mr-2">{i.id}</span>{i.position} • {formatInterviewText(i.status, mirageActive)}
             </CommandItem>
           ))}
         </CommandGroup>
@@ -378,10 +386,11 @@ const CommandPalette = () => {
 };
 
 const TopBar = ({ onOpenMobileNav, onOpenAvatarModal, onOpenAiPanel }) => {
-  const { currentUser, currentRole, logout, loginAs, notifications, unreadCount, markNotificationRead, markAllRead, setCmdOpen, userAvatar } = useApp();
+  const { currentUser, currentRole, logout, loginAs, notifications, unreadCount, markNotificationRead, markAllRead, setCmdOpen, userAvatar, candidateSagaEnabled } = useApp();
   const location = useLocation();
   const navigate = useNavigate();
-  const page = breadcrumbMap[location.pathname] || 'Dashboard';
+  const mirageActive = !candidateSagaEnabled;
+  const page = formatInterviewText(breadcrumbMap[location.pathname] || 'Dashboard', mirageActive);
 
   return (
     <header className="h-16 flex-shrink-0 flex items-center gap-3 md:gap-4 px-4 md:px-6 border-b border-slate-300/90 dark:border-white/10 bg-white/95 dark:bg-[#0B1120]/95 backdrop-blur-md sticky top-0 z-30 shadow-xs transition-colors duration-200">
@@ -400,7 +409,9 @@ const TopBar = ({ onOpenMobileNav, onOpenAvatarModal, onOpenAiPanel }) => {
         className="hidden md:flex items-center gap-2 h-9 px-3 rounded-xl bg-slate-100 dark:bg-[#131D33] border border-slate-300 dark:border-white/15 hover:border-slate-400 dark:hover:border-white/30 text-slate-500 dark:text-slate-400 text-sm transition-colors min-w-[240px] lg:min-w-[280px]"
       >
         <Search size={14} className="text-slate-400" />
-        <span className="flex-1 text-left text-slate-500 dark:text-slate-400">Search tasks, interviews, people…</span>
+        <span className="flex-1 text-left text-slate-500 dark:text-slate-400">
+          {mirageActive ? 'Search tasks, mock interviews, people…' : 'Search tasks, interviews, people…'}
+        </span>
         <kbd className="hidden lg:inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded border border-slate-300 dark:border-white/15 bg-white dark:bg-[#0F172A] text-slate-500 dark:text-slate-400 font-mono">Ctrl K</kbd>
       </button>
 
@@ -446,8 +457,8 @@ const TopBar = ({ onOpenMobileNav, onOpenAvatarModal, onOpenAiPanel }) => {
                 <div className="flex items-start gap-2.5">
                   {!n.read && <span className="mt-1.5 h-1.5 w-1.5 rounded-full bg-[#1416c1] dark:bg-blue-400 flex-shrink-0" />}
                   <div className="flex-1">
-                    <div className="text-sm text-slate-900 dark:text-white font-semibold">{n.title}</div>
-                    <div className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">{n.message}</div>
+                    <div className="text-sm text-slate-900 dark:text-white font-semibold">{formatInterviewText(n.title, mirageActive)}</div>
+                    <div className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">{formatInterviewText(n.message, mirageActive)}</div>
                     <div className="text-[10px] text-slate-400 dark:text-slate-500 mt-1">{n.time}</div>
                   </div>
                 </div>

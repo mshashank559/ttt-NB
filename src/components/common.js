@@ -1,6 +1,8 @@
 import React from 'react';
 import { motion } from 'framer-motion';
 import { Inbox } from 'lucide-react';
+import { useApp } from '../context/AppContext';
+import { formatDisplayTaskType, formatInterviewText } from '../data/mockData';
 
 const statusMap = {
   Done: { bg: 'bg-emerald-50', text: 'text-emerald-700', border: 'border-emerald-200', dot: 'bg-emerald-500' },
@@ -34,21 +36,25 @@ const taskTypeStyleMap = {
   Demo: 'bg-purple-50 text-purple-700 border-purple-200',
 };
 
-export const TaskTypeBadge = ({ value, className = '' }) => {
-  const style = taskTypeStyleMap[value] || 'bg-slate-100 text-slate-700 border-slate-200';
+export const TaskTypeBadge = ({ value, type, className = '' }) => {
+  const { candidateSagaEnabled } = useApp();
+  const rawVal = value || type;
+  const style = taskTypeStyleMap[rawVal] || 'bg-slate-100 text-slate-700 border-slate-200';
   return (
     <span className={`inline-flex items-center px-2 py-0.5 rounded text-xs font-semibold border ${style} ${className}`}>
-      {value}
+      {formatDisplayTaskType(rawVal, !candidateSagaEnabled)}
     </span>
   );
 };
 
-export const StatusBadge = ({ value, className = '' }) => {
-  const c = statusMap[value] || statusMap['Not Possible'];
+export const StatusBadge = ({ value, status, className = '' }) => {
+  const { candidateSagaEnabled } = useApp();
+  const rawVal = value !== undefined ? value : status;
+  const c = statusMap[rawVal] || statusMap['Not Possible'];
   return (
-    <span data-testid={`status-badge-${(value || '').toLowerCase().replace(/\s+/g, '-')}`} className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium border ${c.bg} ${c.text} ${c.border} ${className}`}>
+    <span data-testid={`status-badge-${(rawVal || '').toLowerCase().replace(/\s+/g, '-')}`} className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium border ${c.bg} ${c.text} ${c.border} ${className}`}>
       <span className={`h-1.5 w-1.5 rounded-full ${c.dot}`} />
-      {value}
+      {formatInterviewText(rawVal, !candidateSagaEnabled)}
     </span>
   );
 };
@@ -165,6 +171,10 @@ export const ArcGaugeCard = ({
   stat2Value = "2 Qualified",
   className = "",
 }) => {
+  const { candidateSagaEnabled } = useApp();
+  const mirageActive = !candidateSagaEnabled;
+  const displayTitle = formatInterviewText(title, mirageActive);
+  const displayStat1Label = formatInterviewText(stat1Label, mirageActive);
   const safePercent = Math.min(Math.max(percentage, 0), 100);
   const arcTotal = 204.2;
   const strokeDashoffset = arcTotal - (safePercent / 100) * arcTotal;
@@ -188,7 +198,7 @@ export const ArcGaugeCard = ({
           </span>
         </div>
         <div>
-          <h3 className="text-xl font-extrabold text-white tracking-tight leading-tight">{title}</h3>
+          <h3 className="text-xl font-extrabold text-white tracking-tight leading-tight">{displayTitle}</h3>
           <p className="text-xs text-blue-200/90 font-medium mt-0.5">{subtitle}</p>
         </div>
       </div>
@@ -233,7 +243,7 @@ export const ArcGaugeCard = ({
       {/* Bottom Dual Metric Pills */}
       <div className="relative z-10 grid grid-cols-2 gap-3 pt-3 border-t border-white/10 w-full">
         <div className="bg-white/10 backdrop-blur-md rounded-2xl px-3 py-2 border border-white/15 text-center">
-          <div className="text-[10px] uppercase font-bold text-blue-200 tracking-wider truncate">{stat1Label}</div>
+          <div className="text-[10px] uppercase font-bold text-blue-200 tracking-wider truncate">{displayStat1Label}</div>
           <div className="text-base font-black text-white tabular-nums mt-0.5 truncate">{stat1Value}</div>
         </div>
         <div className="bg-white/10 backdrop-blur-md rounded-2xl px-3 py-2 border border-white/15 text-center">

@@ -1608,3 +1608,30 @@ export function checkTseAvailability(tseId, interviewDateTime, duration, allTask
     conflicts,
   };
 }
+
+// Mirage Stealth Mode display helpers (display-only masking; persisted DB records stay untouched)
+export function formatDisplayTaskType(taskType, mirageStealthActive = false) {
+  if (!taskType) return mirageStealthActive ? 'Mock Interview' : 'Interview';
+  if (mirageStealthActive && String(taskType).trim().toLowerCase() === 'interview') {
+    return 'Mock Interview';
+  }
+  return taskType;
+}
+
+export function formatInterviewText(text, mirageStealthActive = false) {
+  if (!text || !mirageStealthActive) return text || '';
+  return String(text)
+    .replace(/\b(Mock\s+)?Interviews\b/g, 'Mock Interviews')
+    .replace(/\b(Mock\s+)?Interview\b/g, 'Mock Interview')
+    .replace(/\b(mock\s+)?interviews\b/g, 'mock interviews')
+    .replace(/\b(mock\s+)?interview\b/g, 'mock interview');
+}
+
+export function formatDisplayTaskTitle(task, mirageStealthActive = false) {
+  if (!task) return '';
+  if (!mirageStealthActive) return task.title || task.candidateName || '';
+  const cand = task.candidateName || (task.title ? String(task.title).split(/\s*[—•]\s*/)[0].trim() : '');
+  const typeLabel = formatDisplayTaskType(task.taskType || task.category || 'Interview', true);
+  if (cand) return `${cand} — ${typeLabel}`;
+  return formatInterviewText(task.title || '', true);
+}

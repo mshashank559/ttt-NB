@@ -5,7 +5,7 @@ import { Plus, Search, UserRound, Calendar as CalIcon, Clock, Building2, Briefca
 import { toast } from 'sonner';
 import { useApp } from '../context/AppContext';
 import { PageHeader, StatusBadge, TaskTypeBadge, SectionCard, EmptyState, Pagination } from '../components/common';
-import { TASK_TYPES, TASK_STATUSES, MARKETING_TEAMS, getTseCodeName, getTsmCodeName, roleIsMarketing, getInterviewTimingMeta, sortTasksByInterviewPriority, getTaskScheduleMeta, getSmartTseRecommendations, INTERVIEW_OUTCOMES, TSE_IDS, getTseId, getTseRealName, checkTseAvailability, parseDurationMinutes, isExternalRecord, isExcludedFromTseAssign } from '../data/mockData';
+import { TASK_TYPES, TASK_STATUSES, MARKETING_TEAMS, getTseCodeName, getTsmCodeName, roleIsMarketing, getInterviewTimingMeta, sortTasksByInterviewPriority, getTaskScheduleMeta, getSmartTseRecommendations, INTERVIEW_OUTCOMES, TSE_IDS, getTseId, getTseRealName, checkTseAvailability, parseDurationMinutes, isExternalRecord, isExcludedFromTseAssign, formatDisplayTaskType, formatDisplayTaskTitle, formatInterviewText } from '../data/mockData';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '../components/ui/dialog';
 import { Input } from '../components/ui/input';
 import { Textarea } from '../components/ui/textarea';
@@ -332,7 +332,8 @@ const TimeWithAmPmInput = ({
 };
 
 const CreateTaskModal = ({ open, onOpenChange }) => {
-  const { users, addTask, tasks, feedbacks, currentRole, currentUser } = useApp();
+  const { users, addTask, tasks, feedbacks, currentRole, currentUser, candidateSagaEnabled } = useApp();
+  const mirageActive = !candidateSagaEnabled;
   const tseUsers = users.filter(u => (u.role === 'tse' || u.role === 'tsm') && !isExcludedFromTseAssign(u));
   const canViewRealName = ['tsm', 'management', 'upper_management'].includes(currentRole);
   const todayStr = new Date().toISOString().slice(0, 10);
@@ -941,7 +942,7 @@ const CreateTaskModal = ({ open, onOpenChange }) => {
               </SelectTrigger>
               <SelectContent className="bg-white border-slate-200 text-slate-900">
                 {TASK_TYPES.map(t => (
-                  <SelectItem key={t} value={t}>{t}</SelectItem>
+                  <SelectItem key={t} value={t}>{formatDisplayTaskType(t, mirageActive)}</SelectItem>
                 ))}
               </SelectContent>
             </Select>
@@ -951,7 +952,7 @@ const CreateTaskModal = ({ open, onOpenChange }) => {
           {form.taskType === 'Interview' && (
             <div className="md:col-span-2">
               <label className="text-xs font-semibold text-slate-700 uppercase tracking-wider flex items-center gap-1.5">
-                <span>INTERVIEW ROUND</span>
+                <span>{mirageActive ? 'MOCK INTERVIEW ROUND' : 'INTERVIEW ROUND'}</span>
                 <span className="text-rose-500">*</span>
               </label>
               <Select
@@ -959,7 +960,7 @@ const CreateTaskModal = ({ open, onOpenChange }) => {
                 onValueChange={v => setForm(prev => ({ ...prev, interviewRound: v }))}
               >
                 <SelectTrigger data-testid="task-form-interview-round" className="mt-1.5 bg-slate-50 border-slate-300 text-slate-900 focus:bg-white text-xs font-medium">
-                  <SelectValue placeholder="Select Interview Round" />
+                  <SelectValue placeholder={mirageActive ? "Select Mock Interview Round" : "Select Interview Round"} />
                 </SelectTrigger>
                 <SelectContent className="bg-white border-slate-200 text-slate-900">
                   {INTERVIEW_ROUNDS.map(r => (
@@ -977,7 +978,7 @@ const CreateTaskModal = ({ open, onOpenChange }) => {
               <div>
                 <label className="text-xs font-bold text-slate-700 uppercase tracking-wider flex items-center gap-1.5">
                   <CalIcon size={12} className="text-blue-600" />
-                  <span>Interview Date (EST)</span>
+                  <span>{mirageActive ? 'Mock Interview Date (EST)' : 'Interview Date (EST)'}</span>
                   <span className="text-rose-500">*</span>
                 </label>
                 <Input
@@ -1149,8 +1150,8 @@ const CreateTaskModal = ({ open, onOpenChange }) => {
                 {priorHistory.map((h, idx) => (
                   <div key={idx} className="flex items-center justify-between text-xs bg-white p-2 rounded-lg border border-slate-200 shadow-2xs">
                     <div>
-                      <span className="font-semibold text-slate-900">{h.companyName}</span>
-                      <span className="text-slate-500"> · {h.date} · TE: </span>
+                      {!mirageActive && <span className="font-semibold text-slate-900">{h.companyName}</span>}
+                      <span className="text-slate-500">{!mirageActive ? ' · ' : ''}{h.date} · TE: </span>
                       <span className="font-medium text-blue-700">{h.techPerson}</span>
                     </div>
                     <div>
@@ -1275,16 +1276,18 @@ const CreateTaskModal = ({ open, onOpenChange }) => {
           </div>
 
           {/* Company Name */}
-          <div>
-            <label className="text-xs font-semibold text-slate-600 uppercase tracking-wider">Company Name</label>
-            <Input
-              data-testid="task-form-company"
-              value={form.companyName}
-              onChange={e => setForm(prev => ({ ...prev, companyName: e.target.value }))}
-              placeholder="e.g. Google, Apple, Amazon"
-              className="mt-1.5 bg-slate-50 border-slate-300 text-slate-900 focus:bg-white"
-            />
-          </div>
+          {!mirageActive && (
+            <div>
+              <label className="text-xs font-semibold text-slate-600 uppercase tracking-wider">Company Name</label>
+              <Input
+                data-testid="task-form-company"
+                value={form.companyName}
+                onChange={e => setForm(prev => ({ ...prev, companyName: e.target.value }))}
+                placeholder="e.g. Google, Apple, Amazon"
+                className="mt-1.5 bg-slate-50 border-slate-300 text-slate-900 focus:bg-white"
+              />
+            </div>
+          )}
 
           {/* Status */}
           <div>
@@ -1295,23 +1298,25 @@ const CreateTaskModal = ({ open, onOpenChange }) => {
               </SelectTrigger>
               <SelectContent className="bg-white border-slate-200 text-slate-900">
                 {TASK_STATUSES.map(s => (
-                  <SelectItem key={s} value={s}>{s}</SelectItem>
+                  <SelectItem key={s} value={s}>{formatInterviewText(s, mirageActive)}</SelectItem>
                 ))}
               </SelectContent>
             </Select>
           </div>
 
           {/* Remark */}
-          <div className="md:col-span-2">
-            <label className="text-xs font-semibold text-slate-600 uppercase tracking-wider">Remark</label>
-            <Input
-              data-testid="task-form-remark"
-              value={form.remark}
-              onChange={e => setForm(prev => ({ ...prev, remark: e.target.value }))}
-              placeholder="e.g. Candidate has started by himself, Available after 4 pm"
-              className="mt-1.5 bg-slate-50 border-slate-300 text-slate-900 focus:bg-white"
-            />
-          </div>
+          {!mirageActive && (
+            <div className="md:col-span-2">
+              <label className="text-xs font-semibold text-slate-600 uppercase tracking-wider">Remark</label>
+              <Input
+                data-testid="task-form-remark"
+                value={form.remark}
+                onChange={e => setForm(prev => ({ ...prev, remark: e.target.value }))}
+                placeholder="e.g. Candidate has started by himself, Available after 4 pm"
+                className="mt-1.5 bg-slate-50 border-slate-300 text-slate-900 focus:bg-white"
+              />
+            </div>
+          )}
 
           {/* Description */}
           <div className="md:col-span-2">
@@ -1425,7 +1430,8 @@ const CreateTaskModal = ({ open, onOpenChange }) => {
 };
 
 const EditTaskModal = ({ task, open, onOpenChange }) => {
-  const { users, updateTask, currentRole, currentUser } = useApp();
+  const { users, updateTask, currentRole, currentUser, candidateSagaEnabled } = useApp();
+  const mirageActive = !candidateSagaEnabled;
   const tseUsers = users.filter(u => (u.role === 'tse' || u.role === 'tsm') && !isExcludedFromTseAssign(u));
   const canViewRealName = ['tsm', 'management', 'upper_management'].includes(currentRole);
   const canAssignTse = ['tsm', 'management', 'upper_management'].includes(currentRole);
@@ -1925,7 +1931,7 @@ const EditTaskModal = ({ task, open, onOpenChange }) => {
               </SelectTrigger>
               <SelectContent className="bg-white border-slate-200 text-slate-900">
                 {TASK_TYPES.map(t => (
-                  <SelectItem key={t} value={t}>{t}</SelectItem>
+                  <SelectItem key={t} value={t}>{formatDisplayTaskType(t, mirageActive)}</SelectItem>
                 ))}
               </SelectContent>
             </Select>
@@ -1935,7 +1941,7 @@ const EditTaskModal = ({ task, open, onOpenChange }) => {
           {form.taskType === 'Interview' && (
             <div className="md:col-span-2">
               <label className="text-xs font-semibold text-slate-700 uppercase tracking-wider flex items-center gap-1.5">
-                <span>INTERVIEW ROUND</span>
+                <span>{mirageActive ? 'MOCK INTERVIEW ROUND' : 'INTERVIEW ROUND'}</span>
                 <span className="text-rose-500">*</span>
               </label>
               <Select
@@ -1943,7 +1949,7 @@ const EditTaskModal = ({ task, open, onOpenChange }) => {
                 onValueChange={v => setForm(prev => ({ ...prev, interviewRound: v }))}
               >
                 <SelectTrigger data-testid="edit-task-form-interview-round" className="mt-1.5 bg-slate-50 border-slate-300 text-slate-900 focus:bg-white text-xs font-medium">
-                  <SelectValue placeholder="Select Interview Round" />
+                  <SelectValue placeholder={mirageActive ? "Select Mock Interview Round" : "Select Interview Round"} />
                 </SelectTrigger>
                 <SelectContent className="bg-white border-slate-200 text-slate-900">
                   {INTERVIEW_ROUNDS.map(r => (
@@ -1961,7 +1967,7 @@ const EditTaskModal = ({ task, open, onOpenChange }) => {
               <div>
                 <label className="text-xs font-bold text-slate-700 uppercase tracking-wider flex items-center gap-1.5">
                   <CalIcon size={12} className="text-blue-600" />
-                  <span>Interview Date (EST)</span>
+                  <span>{mirageActive ? 'Mock Interview Date (EST)' : 'Interview Date (EST)'}</span>
                   <span className="text-rose-500">*</span>
                 </label>
                 <Input
@@ -2077,16 +2083,18 @@ const EditTaskModal = ({ task, open, onOpenChange }) => {
           </div>
 
           {/* Company Name */}
-          <div>
-            <label className="text-xs font-semibold text-slate-600 uppercase tracking-wider">Company Name</label>
-            <Input
-              data-testid="edit-task-form-company"
-              value={form.companyName}
-              onChange={e => setForm(prev => ({ ...prev, companyName: e.target.value }))}
-              placeholder="e.g. Google, Unlearn, Morning star"
-              className="mt-1.5 bg-slate-50 border-slate-300 text-slate-900 focus:bg-white text-xs"
-            />
-          </div>
+          {!mirageActive && (
+            <div>
+              <label className="text-xs font-semibold text-slate-600 uppercase tracking-wider">Company Name</label>
+              <Input
+                data-testid="edit-task-form-company"
+                value={form.companyName}
+                onChange={e => setForm(prev => ({ ...prev, companyName: e.target.value }))}
+                placeholder="e.g. Google, Unlearn, Morning star"
+                className="mt-1.5 bg-slate-50 border-slate-300 text-slate-900 focus:bg-white text-xs"
+              />
+            </div>
+          )}
 
           {/* Tech Person (TE) - Only if TM / Management */}
           {canAssignTse && (
@@ -2116,16 +2124,18 @@ const EditTaskModal = ({ task, open, onOpenChange }) => {
           )}
 
           {/* Remark */}
-          <div className="md:col-span-2">
-            <label className="text-xs font-semibold text-slate-600 uppercase tracking-wider">Remark / Comment</label>
-            <Input
-              data-testid="edit-task-form-remark"
-              value={form.remark}
-              onChange={e => setForm(prev => ({ ...prev, remark: e.target.value }))}
-              placeholder="e.g. Candidate available after 4 pm"
-              className="mt-1.5 bg-slate-50 border-slate-300 text-slate-900 focus:bg-white text-xs"
-            />
-          </div>
+          {!mirageActive && (
+            <div className="md:col-span-2">
+              <label className="text-xs font-semibold text-slate-600 uppercase tracking-wider">Remark / Comment</label>
+              <Input
+                data-testid="edit-task-form-remark"
+                value={form.remark}
+                onChange={e => setForm(prev => ({ ...prev, remark: e.target.value }))}
+                placeholder="e.g. Candidate available after 4 pm"
+                className="mt-1.5 bg-slate-50 border-slate-300 text-slate-900 focus:bg-white text-xs"
+              />
+            </div>
+          )}
 
           {/* Description */}
           <div className="md:col-span-2">
@@ -2214,6 +2224,7 @@ const EditTaskModal = ({ task, open, onOpenChange }) => {
 
 const TaskDrawer = ({ task, onClose }) => {
   const { tasks, users, reassignTask, changeTaskStatus, assignMarketingSr, currentRole, currentUser, updateInterviewOutcome, unassignTask, deleteTask, updateTask, candidateSagaEnabled } = useApp();
+  const mirageActive = !candidateSagaEnabled;
   const canViewRealName = ['tsm', 'management', 'upper_management'].includes(currentRole);
   const assignee = users.find(u => u.id === task?.assigneeId);
   const creator = users.find(u => u.id === task?.createdById);
@@ -2319,12 +2330,12 @@ const TaskDrawer = ({ task, onClose }) => {
             <div>
               <div className="mono text-xs text-blue-600 font-semibold">{task.id}</div>
               <SheetTitle className="text-slate-900 mt-1 text-lg font-bold leading-tight">
-                {task.candidateName || task.title}
+                {mirageActive ? (task.candidateName || formatDisplayTaskTitle(task, true)) : (task.candidateName || task.title)}
               </SheetTitle>
               <div className="mt-2.5 flex items-center gap-2 flex-wrap">
                 <TaskTypeBadge value={task.taskType || task.category} />
                 <StatusBadge value={task.status} />
-                {task.companyName && (
+                {!mirageActive && task.companyName && (
                   <span className="text-xs px-2.5 py-0.5 rounded-full bg-slate-100 border border-slate-200 text-slate-700 font-medium flex items-center gap-1">
                     <Building2 size={11} className="text-slate-500" />
                     {task.companyName}
@@ -2359,7 +2370,7 @@ const TaskDrawer = ({ task, onClose }) => {
               <div className="flex items-center gap-2">
                 <Clock size={16} className={timingMeta.isUrgent ? 'text-rose-600 animate-pulse' : 'text-blue-600'} />
                 <div>
-                  <div className="font-bold">Interview Schedule (EST)</div>
+                  <div className="font-bold">{mirageActive ? 'Mock Interview Schedule (EST)' : 'Interview Schedule (EST)'}</div>
                   <div className="text-[11px] opacity-90">{timingMeta.estFormatted}</div>
                 </div>
               </div>
@@ -2574,12 +2585,14 @@ const TaskDrawer = ({ task, onClose }) => {
               </div>
               <div className="text-sm font-semibold text-slate-900">{task.position || '—'}</div>
             </div>
-            <div>
-              <div className="text-[11px] uppercase tracking-wider text-slate-500 font-semibold mb-1 flex items-center gap-1.5">
-                <Building2 size={12} className="text-blue-600" /> Company
+            {!mirageActive && (
+              <div>
+                <div className="text-[11px] uppercase tracking-wider text-slate-500 font-semibold mb-1 flex items-center gap-1.5">
+                  <Building2 size={12} className="text-blue-600" /> Company
+                </div>
+                <div className="text-sm font-semibold text-slate-900">{task.companyName || '—'}</div>
               </div>
-              <div className="text-sm font-semibold text-slate-900">{task.companyName || '—'}</div>
-            </div>
+            )}
             <div>
               <div className="text-[11px] uppercase tracking-wider text-slate-500 font-semibold mb-1 flex items-center gap-1.5">
                 <UserRound size={12} className="text-blue-600" /> Created By
@@ -2594,7 +2607,7 @@ const TaskDrawer = ({ task, onClose }) => {
               <div className="col-span-2 p-3 rounded-xl bg-blue-50/70 border border-blue-200 space-y-1.5">
                 <div className="flex items-center justify-between">
                   <div className="text-[11px] uppercase tracking-wider text-blue-950 font-bold flex items-center gap-1.5">
-                    <Sparkles size={12} className="text-blue-600" /> Interview Round
+                    <Sparkles size={12} className="text-blue-600" /> {mirageActive ? 'Mock Interview Round' : 'Interview Round'}
                   </div>
                   {task.interviewRound || task.interview_round ? (
                     <span className="text-[10px] px-2 py-0.5 rounded-full bg-blue-100 text-blue-800 font-bold border border-blue-300">
@@ -2617,11 +2630,11 @@ const TaskDrawer = ({ task, onClose }) => {
                         { interviewRound: newRound, interview_round: newRound },
                         `Interview round updated to ${formatInterviewRound(newRound)}`
                       );
-                      toast.success(`Interview round updated to ${formatInterviewRound(newRound)}!`);
+                      toast.success(`Round updated to ${formatInterviewRound(newRound)}!`);
                     }}
                   >
                     <SelectTrigger data-testid="task-drawer-change-round" className="bg-white border-blue-300 text-slate-900 h-9 text-xs font-semibold">
-                      <SelectValue placeholder="Select Interview Round..." />
+                      <SelectValue placeholder={mirageActive ? "Select Mock Interview Round..." : "Select Interview Round..."} />
                     </SelectTrigger>
                     <SelectContent className="bg-white border-slate-200 text-slate-900">
                       {INTERVIEW_ROUNDS.map(r => (
@@ -2641,7 +2654,7 @@ const TaskDrawer = ({ task, onClose }) => {
           </div>
 
           {/* Remark */}
-          {task.remark && (
+          {!mirageActive && task.remark && (
             <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200">
               <div className="text-xs font-semibold text-amber-800 flex items-center gap-1.5 mb-1">
                 <MessageSquare size={13} className="text-amber-600" /> Remark
@@ -2651,7 +2664,7 @@ const TaskDrawer = ({ task, onClose }) => {
           )}
 
           {/* Step 4: TE Completion Remarks (Visible to all) */}
-          {task.completionRemark && (
+          {!mirageActive && task.completionRemark && (
             <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200">
               <div className="text-xs font-bold text-emerald-900 flex items-center gap-1.5 mb-1">
                 <CheckCircle2 size={13} className="text-emerald-600" /> TE Completion Remarks (Visible to all)
@@ -2696,7 +2709,7 @@ const TaskDrawer = ({ task, onClose }) => {
                       <tr className="bg-slate-50 text-[10px] font-bold text-slate-500 uppercase tracking-wider border-b border-slate-200">
                         <th className="py-2 px-2.5">Assigned TE</th>
                         <th className="py-2 px-2.5">Date</th>
-                        <th className="py-2 px-2.5">Company</th>
+                        {!mirageActive && <th className="py-2 px-2.5">Company</th>}
                         <th className="py-2 px-2.5 text-right">Status</th>
                       </tr>
                     </thead>
@@ -2738,9 +2751,11 @@ const TaskDrawer = ({ task, onClose }) => {
                             <td className="py-2 px-2.5 align-middle font-mono text-[11px] text-slate-600 whitespace-nowrap">
                               {itemDate}
                             </td>
-                            <td className="py-2 px-2.5 align-middle font-medium text-slate-800 text-xs">
-                              {comp}
-                            </td>
+                            {!mirageActive && (
+                              <td className="py-2 px-2.5 align-middle font-medium text-slate-800 text-xs">
+                                {comp}
+                              </td>
+                            )}
                             <td className="py-2 px-2.5 align-middle text-right">
                               <span className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-bold ${
                                 item.status === 'Done' || item.status === 'Completed'
@@ -2915,7 +2930,7 @@ const TaskDrawer = ({ task, onClose }) => {
               </div>
 
               {/* Completion remarks input - ONLY appears when status is changed from Pending to any other status */}
-              {(selectedStatus !== 'Pending' || task.status !== 'Pending') && (
+              {!mirageActive && (selectedStatus !== 'Pending' || task.status !== 'Pending') && (
                 <div className="pt-2 border-t border-slate-200">
                   <label className="text-xs font-semibold text-slate-700 flex items-center justify-between">
                     <span>TE Completion Remarks</span>
@@ -2955,7 +2970,7 @@ const TaskDrawer = ({ task, onClose }) => {
           {(task.status === 'Done' || selectedStatus === 'Done') && (currentRole === 'marketing_tl' || currentRole === 'tsm' || currentRole === 'management' || currentRole === 'upper_management') && (
             <div className="p-4 rounded-xl bg-purple-50/70 border border-purple-200">
               <label className="text-xs text-purple-900 font-bold block mb-1.5 flex items-center justify-between">
-                <span>🎯 Interview Outcome Decision</span>
+                <span>🎯 {mirageActive ? 'Mock Interview Outcome Decision' : 'Interview Outcome Decision'}</span>
                 <span className="text-[10px] text-purple-600 font-normal">Marketing TL &amp; TM</span>
               </label>
               <Select
@@ -3248,6 +3263,7 @@ const DeleteTaskModal = ({ task, open, onOpenChange, onConfirm }) => {
 
 export default function Tasks() {
   const { tasks, users, feedbacks, currentRole, currentUser, reassignTask, deleteTask, unassignTask, candidateSagaEnabled } = useApp();
+  const mirageActive = !candidateSagaEnabled;
   const navigate = useNavigate();
   const location = useLocation();
   const [filters, setFilters] = useState({
@@ -3477,17 +3493,17 @@ export default function Tasks() {
       const query = filters.q.toLowerCase().trim();
       const matchQ = !query ||
         (t.candidateName && t.candidateName.toLowerCase().includes(query)) ||
-        (t.companyName && t.companyName.toLowerCase().includes(query)) ||
-        (t.title && t.title.toLowerCase().includes(query)) ||
+        (!mirageActive && t.companyName && t.companyName.toLowerCase().includes(query)) ||
+        (formatDisplayTaskTitle(t, mirageActive).toLowerCase().includes(query)) ||
         (t.position && t.position.toLowerCase().includes(query)) ||
         (t.techPerson && t.techPerson.toLowerCase().includes(query)) ||
         (t.codeName && t.codeName.toLowerCase().includes(query)) ||
-        (t.remark && t.remark.toLowerCase().includes(query)) ||
-        (t.completionRemark && t.completionRemark.toLowerCase().includes(query)) ||
-        (t.status && t.status.toLowerCase().includes(query)) ||
+        (!mirageActive && t.remark && t.remark.toLowerCase().includes(query)) ||
+        (!mirageActive && t.completionRemark && t.completionRemark.toLowerCase().includes(query)) ||
+        (t.status && formatInterviewText(t.status, mirageActive).toLowerCase().includes(query)) ||
         (t.assignedSrName && t.assignedSrName.toLowerCase().includes(query)) ||
         (t.recruiterName && t.recruiterName.toLowerCase().includes(query)) ||
-        (t.taskType && t.taskType.toLowerCase().includes(query)) ||
+        (t.taskType && formatDisplayTaskType(t.taskType, mirageActive).toLowerCase().includes(query)) ||
         (t.interviewRound && t.interviewRound.toLowerCase().includes(query)) ||
         (t.interview_round && t.interview_round.toLowerCase().includes(query)) ||
         (formatInterviewRound(t.interviewRound || t.interview_round).toLowerCase().includes(query)) ||
@@ -3582,7 +3598,7 @@ export default function Tasks() {
               data-testid="task-filter-search"
               value={filters.q}
               onChange={e => setFilters({ ...filters, q: e.target.value })}
-              placeholder="Search candidate, company, position, tech person, comment..."
+              placeholder={mirageActive ? "Search candidate, position, tech person..." : "Search candidate, company, position, tech person, comment..."}
               className="pl-9 bg-white border-slate-300 text-slate-900 placeholder:text-slate-400"
             />
           </div>
@@ -3613,7 +3629,7 @@ export default function Tasks() {
             </SelectTrigger>
             <SelectContent className="bg-white border-slate-200 text-slate-900">
               <SelectItem value="all">All statuses</SelectItem>
-              {TASK_STATUSES.map(s => <SelectItem key={s} value={s}>{s}</SelectItem>)}
+              {TASK_STATUSES.map(s => <SelectItem key={s} value={s}>{formatInterviewText(s, mirageActive)}</SelectItem>)}
             </SelectContent>
           </Select>
 
@@ -3623,7 +3639,7 @@ export default function Tasks() {
             </SelectTrigger>
             <SelectContent className="bg-white border-slate-200 text-slate-900">
               <SelectItem value="all">All task types</SelectItem>
-              {TASK_TYPES.map(t => <SelectItem key={t} value={t}>{t}</SelectItem>)}
+              {TASK_TYPES.map(t => <SelectItem key={t} value={t}>{formatDisplayTaskType(t, mirageActive)}</SelectItem>)}
             </SelectContent>
           </Select>
 
@@ -3633,7 +3649,7 @@ export default function Tasks() {
               <SelectValue placeholder="All Rounds" />
             </SelectTrigger>
             <SelectContent className="bg-white border-slate-200 text-slate-900">
-              <SelectItem value="all">All Interview Rounds</SelectItem>
+              <SelectItem value="all">{mirageActive ? 'All Mock Interview Rounds' : 'All Interview Rounds'}</SelectItem>
               {INTERVIEW_ROUNDS.map(r => (
                 <SelectItem key={r.value} value={r.value}>{r.label}</SelectItem>
               ))}
@@ -3702,13 +3718,13 @@ export default function Tasks() {
                     {currentRole === 'external_user' ? 'Technical Support' : (isMarketingTl ? 'Pseudo Name' : (roleIsMarketing(currentRole) ? 'Tech ID' : 'Tech Person'))}
                   </th>
                   <th className="py-3 px-3 font-semibold">Task</th>
-                  <th className="py-3 px-4 font-semibold">Interview Round</th>
+                  <th className="py-3 px-4 font-semibold">{mirageActive ? 'Mock Interview Round' : 'Interview Round'}</th>
                   <th className="py-3 px-4 font-semibold">Candidate Name</th>
                   <th className="py-3 px-4 font-semibold">Position</th>
-                  <th className="py-3 px-4 font-semibold">Company name</th>
+                  {!mirageActive && <th className="py-3 px-4 font-semibold">Company name</th>}
                   <th className="py-3 px-4 font-semibold">Status / Outcome</th>
                   <th className="py-3 px-3 font-semibold">Attachments</th>
-                  <th className="py-3 px-4 font-semibold">Comment</th>
+                  {!mirageActive && <th className="py-3 px-4 font-semibold">Comment</th>}
                   {candidateSagaEnabled && <th className="py-3 px-4 font-semibold">Candidate Feedback</th>}
                   <th className="py-3 px-4 font-semibold text-right">{currentRole === 'external_user' ? 'Assignment Status' : 'Assign TE'}</th>
                   {(canManageTasks || canEditTask || currentRole !== 'tse') && <th className="py-3 px-3 font-semibold text-right">Actions</th>}
@@ -3862,7 +3878,7 @@ export default function Tasks() {
                       {/* Candidate Name */}
                       <td className="py-3 px-4">
                         <div className="flex items-center gap-1.5 flex-wrap">
-                          <span className="font-bold text-slate-900">{t.candidateName || t.title}</span>
+                          <span className="font-bold text-slate-900">{mirageActive ? (t.candidateName || formatDisplayTaskTitle(t, true)) : (t.candidateName || t.title)}</span>
                           {(t.isExternal || t.taskSource === 'external' || t.taskClassification === 'External') && (
                             <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider bg-teal-50 text-teal-700 border border-teal-300 shadow-2xs">
                               <Globe size={9} /> EXTERNAL
@@ -3885,9 +3901,11 @@ export default function Tasks() {
                       </td>
 
                       {/* Company Name */}
-                      <td className="py-3 px-4 text-xs font-semibold text-slate-800 whitespace-nowrap">
-                        {t.companyName || '—'}
-                      </td>
+                      {!mirageActive && (
+                        <td className="py-3 px-4 text-xs font-semibold text-slate-800 whitespace-nowrap">
+                          {t.companyName || '—'}
+                        </td>
+                      )}
 
                       {/* Status / Outcome */}
                       <td className="py-3 px-4 whitespace-nowrap">
@@ -3925,13 +3943,15 @@ export default function Tasks() {
                       </td>
 
                       {/* Comment (formerly Remark) */}
-                      <td className="py-3 px-4 text-xs text-slate-600 max-w-[200px] truncate" title={t.remark}>
-                        {t.remark ? (
-                          <span className="text-amber-800 font-medium">{t.remark}</span>
-                        ) : (
-                          <span className="text-slate-400">—</span>
-                        )}
-                      </td>
+                      {!mirageActive && (
+                        <td className="py-3 px-4 text-xs text-slate-600 max-w-[200px] truncate" title={t.remark}>
+                          {t.remark ? (
+                            <span className="text-amber-800 font-medium">{t.remark}</span>
+                          ) : (
+                            <span className="text-slate-400">—</span>
+                          )}
+                        </td>
+                      )}
 
                       {/* Candidate Feedback */}
                       {candidateSagaEnabled && (() => {

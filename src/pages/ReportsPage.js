@@ -12,7 +12,7 @@ import autoTable from 'jspdf-autotable';
 
 import { useApp } from '../context/AppContext';
 import { PageHeader, SectionCard, StatusBadge, Pagination } from '../components/common';
-import { calculateOverallRating, TECH_SUPPORT_TEAM, roleIsMarketing, TSE_IDS, getTseId, getTseRealName } from '../data/mockData';
+import { calculateOverallRating, TECH_SUPPORT_TEAM, roleIsMarketing, TSE_IDS, getTseId, getTseRealName, formatDisplayTaskType, formatInterviewText } from '../data/mockData';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '../components/ui/dialog';
 
 // Performance Classification Utility (Configurable thresholds)
@@ -389,8 +389,8 @@ export default function ReportsPage() {
         return false;
       }
 
-      // 5. Company Filter
-      if (companyFilter !== 'all' && item.company !== companyFilter) {
+      // 5. Company Filter (only active when Candidate Saga / Normal mode is ON)
+      if (candidateSagaEnabled && companyFilter !== 'all' && item.company !== companyFilter) {
         return false;
       }
 
@@ -779,7 +779,7 @@ export default function ReportsPage() {
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(12);
       doc.setTextColor(15, 23, 42);
-      doc.text('Interview Technologies & Job Roles Distribution', 14, yPos);
+      doc.text(formatInterviewText('Interview Technologies & Job Roles Distribution', !candidateSagaEnabled), 14, yPos);
 
       const techRows = technologyStats.slice(0, 8).map(item => [
         item.tech,
@@ -789,7 +789,7 @@ export default function ReportsPage() {
 
       autoTable(doc, {
         startY: yPos + 4,
-        head: [['Technology / Job Role', 'Interviews Supported', 'Share of Total']],
+        head: [['Technology / Job Role', !candidateSagaEnabled ? 'Mock Interviews Supported' : 'Interviews Supported', 'Share of Total']],
         body: techRows.length > 0 ? techRows : [['No sessions recorded', '-', '-']],
         theme: 'striped',
         headStyles: { fillColor: [30, 58, 138], textColor: [255, 255, 255], fontSize: 8 },
@@ -871,6 +871,15 @@ export default function ReportsPage() {
           const cRating = s.candidateFeedback?.submitted ? `${s.candidateFeedback.performanceRating || s.candidateFeedback.experienceRating || 0}` : 'Pending';
           const mRating = s.marketingReview?.reviewed ? `${s.marketingReview.overallRating || s.marketingReview.performance || 0}` : '—';
 
+          if (!candidateSagaEnabled) {
+            return [
+              s.date,
+              s.candidateName,
+              s.jobRole || 'Engineer',
+              s.round || 'Tech',
+              formatDisplayTaskType(s.techSupportType, true),
+            ];
+          }
           return [
             s.date,
             s.candidateName,
@@ -886,14 +895,16 @@ export default function ReportsPage() {
 
         autoTable(doc, {
           startY: drillY + 11,
-          head: [['Date', 'Candidate', 'Job Role', 'Company', 'Round', 'Type', 'Cand ★', 'Mkt ★', 'Overall Rating']],
+          head: candidateSagaEnabled
+            ? [['Date', 'Candidate', 'Job Role', 'Company', 'Round', 'Type', 'Cand ★', 'Mkt ★', 'Overall Rating']]
+            : [['Date', 'Candidate', 'Job Role', 'Round', 'Type']],
           body: candidateRows,
           theme: 'striped',
           headStyles: { fillColor: [30, 41, 59], textColor: [255, 255, 255], fontSize: 7, fontStyle: 'bold' },
           bodyStyles: { fontSize: 6.5, textColor: [30, 41, 59] },
           styles: { cellPadding: 1.5 },
           didDrawCell: function (data) {
-            if (data.column.index === 8 && data.cell.section === 'body') {
+            if (candidateSagaEnabled && data.column.index === 8 && data.cell.section === 'body') {
               const raw = data.cell.raw;
               const r = raw && typeof raw === 'object' ? raw._rating : null;
               if (r !== null && r !== undefined) {
@@ -966,7 +977,7 @@ export default function ReportsPage() {
         ]),
         [],
         ['TECHNOLOGY / JOB ROLE DISTRIBUTION'],
-        ['Technology / Job Role', 'Interviews Handled', 'Percentage Share'],
+        ['Technology / Job Role', !candidateSagaEnabled ? 'Mock Interviews Handled' : 'Interviews Handled', 'Percentage Share'],
         ...technologyStats.map(item => [
           item.tech,
           item.count,
@@ -1013,29 +1024,34 @@ export default function ReportsPage() {
       XLSX.utils.book_append_sheet(workbook, sheet2, 'TE Performance');
 
       // SHEET 3: CANDIDATE DETAILS (Line-item session audit)
-      const sheet3Headers = [
-        'Date',
-        'TE ID',
-        'TE Name',
-        'TE Email',
-        'Candidate Name',
-        'Candidate Email',
-        'Recruiter Name',
-        'Job Role / Technology',
-        'Company',
-        'Interview Round',
-        'Tech Support Type',
-        'Candidate Rating',
-        'Marketing Rating',
-        'Overall Combined Rating',
-        'Overall Rating Stars',
-        'Feedback Status',
-        'Marketing Review Status',
-        'Candidate Comments',
-        'Marketing Evaluator Comments',
-      ];
+      const sheet3Headers = candidateSagaEnabled
+        ? [
+          'Date', 'TE ID', 'TE Name', 'TE Email', 'Candidate Name', 'Candidate Email',
+          'Recruiter Name', 'Job Role / Technology', 'Company', 'Interview Round',
+          'Tech Support Type', 'Candidate Rating', 'Marketing Rating',
+          'Overall Combined Rating', 'Overall Rating Stars', 'Feedback Status',
+          'Marketing Review Status', 'Candidate Comments', 'Marketing Evaluator Comments',
+        ]
+        : [
+          'Date', 'TE ID', 'TE Name', 'TE Email', 'Candidate Name', 'Candidate Email',
+          'Recruiter Name', 'Job Role / Technology', 'Mock Interview Round', 'Tech Support Type',
+        ];
 
       const sheet3Rows = filteredSessions.map(s => {
+        if (!candidateSagaEnabled) {
+          return [
+            s.date,
+            s.techSupportId || '—',
+            roleIsMarketing(currentRole) ? (s.techSupportId || 'TE-ID') : s.techSupport,
+            canViewRealName ? (s.techSupportEmail || '—') : '—',
+            s.candidateName,
+            s.candidateEmail || '—',
+            s.recruiterName || '—',
+            s.jobRole || '—',
+            s.round || '—',
+            formatDisplayTaskType(s.techSupportType, true),
+          ];
+        }
         const ratingObj = calculateOverallRating(s.candidateFeedback, s.marketingReview);
         const cRating = s.candidateFeedback?.submitted ? (s.candidateFeedback.performanceRating || s.candidateFeedback.experienceRating || 0) : 'Pending';
         const mRating = s.marketingReview?.reviewed ? (s.marketingReview.overallRating || s.marketingReview.performance || 0) : 'Not Reviewed';
@@ -1214,7 +1230,7 @@ export default function ReportsPage() {
                   <Briefcase size={18} />
                 </div>
                 <div>
-                  <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wider">Interview Technologies</h3>
+                  <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wider">{!candidateSagaEnabled ? 'Mock Interview Technologies' : 'Interview Technologies'}</h3>
                   <p className="text-[10px] text-slate-500">Demand by job role & tech domain</p>
                 </div>
               </div>
@@ -1353,7 +1369,7 @@ export default function ReportsPage() {
             <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
             <input
               type="text"
-              placeholder="Search TE name, ID, email, candidate, company, or job role..."
+              placeholder={candidateSagaEnabled ? "Search TE name, ID, email, candidate, company, or job role..." : "Search TE name, ID, email, candidate, or job role..."}
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               className="w-full bg-slate-50 border border-slate-300 rounded-xl pl-10 pr-9 py-2.5 text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:border-blue-600 focus:bg-white transition-colors"
@@ -1418,17 +1434,19 @@ export default function ReportsPage() {
             ))}
           </select>
 
-          {/* Company */}
-          <select
-            value={companyFilter}
-            onChange={(e) => setCompanyFilter(e.target.value)}
-            className="bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs text-slate-800 focus:outline-none focus:border-blue-600"
-          >
-            <option value="all">All Companies</option>
-            {filterOptions.companies.map(c => (
-              <option key={c} value={c}>{c}</option>
-            ))}
-          </select>
+          {/* Company (Mirage controlled) */}
+          {candidateSagaEnabled && (
+            <select
+              value={companyFilter}
+              onChange={(e) => setCompanyFilter(e.target.value)}
+              className="bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs text-slate-800 focus:outline-none focus:border-blue-600"
+            >
+              <option value="all">All Companies</option>
+              {filterOptions.companies.map(c => (
+                <option key={c} value={c}>{c}</option>
+              ))}
+            </select>
+          )}
 
           {/* Support Type */}
           <select
@@ -1794,7 +1812,7 @@ export default function ReportsPage() {
                       <th className="py-2.5 px-3">Date</th>
                       <th className="py-2.5 px-3">Candidate</th>
                       <th className="py-2.5 px-3">Job Role</th>
-                      <th className="py-2.5 px-3">Company</th>
+                      {candidateSagaEnabled && <th className="py-2.5 px-3">Company</th>}
                       <th className="py-2.5 px-3">Round</th>
                       <th className="py-2.5 px-3">Type</th>
                       {candidateSagaEnabled && (
@@ -1809,7 +1827,7 @@ export default function ReportsPage() {
                   <tbody className="divide-y divide-slate-100">
                     {(!drillDownTse?.sessions || drillDownTse.sessions.length === 0) ? (
                       <tr>
-                        <td colSpan={candidateSagaEnabled ? 9 : 6} className="py-8 text-center text-slate-500">
+                        <td colSpan={candidateSagaEnabled ? 9 : 5} className="py-8 text-center text-slate-500">
                           No candidate sessions recorded for this TE under current filter conditions.
                         </td>
                       </tr>
@@ -1844,16 +1862,18 @@ export default function ReportsPage() {
                               )}
                             </td>
                             <td className="py-3 px-3 text-slate-800 font-medium">{s.jobRole || 'Engineer'}</td>
-                            <td className="py-3 px-3">
-                              <div className="flex items-center gap-1 font-medium text-slate-700">
-                                <Building2 size={11} className="text-slate-400" />
-                                <span>{s.company}</span>
-                              </div>
-                            </td>
+                            {candidateSagaEnabled && (
+                              <td className="py-3 px-3">
+                                <div className="flex items-center gap-1 font-medium text-slate-700">
+                                  <Building2 size={11} className="text-slate-400" />
+                                  <span>{s.company}</span>
+                                </div>
+                              </td>
+                            )}
                             <td className="py-3 px-3 text-slate-600">{s.round || 'Technical'}</td>
                             <td className="py-3 px-3">
                               <span className={`px-1.5 py-0.5 rounded text-[10px] font-mono border ${sessionTypeBadge[s.techSupportType] || 'border-slate-200 text-slate-600'}`}>
-                                {s.techSupportType}
+                                {formatDisplayTaskType(s.techSupportType, !candidateSagaEnabled)}
                               </span>
                             </td>
                             {candidateSagaEnabled && (

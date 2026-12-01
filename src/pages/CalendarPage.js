@@ -7,6 +7,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { PageHeader, SectionCard, StatusBadge } from '../components/common';
+import { formatDisplayTaskType, formatInterviewText } from '../data/mockData';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '../components/ui/dialog';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui/select';
 
@@ -61,6 +62,7 @@ function formatDateString(isoString) {
 
 export default function CalendarPage() {
   const { events, tasks, interviews, feedbacks, users, currentRole, candidateSagaEnabled } = useApp();
+  const mirageActive = !candidateSagaEnabled;
   const [view, setView] = useState('month');
   const [cursor, setCursor] = useState(new Date());
   const [teamFilter, setTeamFilter] = useState('all');
@@ -248,7 +250,9 @@ export default function CalendarPage() {
         taskId: t.id,
         refId: t.id,
         type: isInterview ? 'interview' : 'task',
-        title: `${t.candidateName || t.title} • ${t.companyName || 'Client Org'} (${t.taskType || 'Interview'})`,
+        title: mirageActive
+          ? `${t.candidateName || formatInterviewText(t.title, true)} (${formatDisplayTaskType(t.taskType || 'Interview', true)})`
+          : `${t.candidateName || t.title} • ${t.companyName || 'Client Org'} (${t.taskType || 'Interview'})`,
         date: dateStr,
         dateFrom: t.fromDate || t.dateFrom || dateStr,
         dateTo: t.toDate || t.dateTo || dateStr,
@@ -302,7 +306,7 @@ export default function CalendarPage() {
     });
 
     return list;
-  }, [tasks, feedbacks, events, interviews, teamFilter, teamMemberIds, teamMemberNames, users]);
+  }, [tasks, feedbacks, events, interviews, teamFilter, teamMemberIds, teamMemberNames, users, mirageActive]);
 
   // Group events by date key (YYYY-MM-DD)
   const eventByDate = useMemo(() => {
@@ -359,7 +363,7 @@ export default function CalendarPage() {
     <div className="space-y-6">
       <PageHeader 
         title="Calendar" 
-        subtitle="Tasks, candidate interviews, sessions, and client assessments in one unified view." 
+        subtitle={mirageActive ? "Tasks, candidate mock interviews, sessions, and client assessments in one unified view." : "Tasks, candidate interviews, sessions, and client assessments in one unified view."} 
         actions={
           <div className="flex items-center gap-2 flex-wrap">
             {/* Marketing TL / Team Filter for Upper Management, Management, TM, and other roles */}
@@ -485,7 +489,7 @@ export default function CalendarPage() {
                       {evs.slice(0, 3).map(e => (
                         <div
                           key={e.id}
-                          title={candidateSagaEnabled && e.candidateFeedbackComment ? `Candidate Feedback: "${e.candidateFeedbackComment}"` : e.title}
+                          title={mirageActive ? `${e.candidateName || formatInterviewText(e.title, true)} (${formatDisplayTaskType(e.sessionType, true)})` : (e.candidateFeedbackComment ? `Candidate Feedback: "${e.candidateFeedbackComment}"` : e.title)}
                           className={`w-full text-left rounded-md px-1.5 py-0.5 border text-[10px] leading-tight transition-colors ${typeColor[e.type] || 'bg-slate-100 text-slate-700 border-slate-200'}`}
                         >
                           {e.candidateName ? (
@@ -494,17 +498,17 @@ export default function CalendarPage() {
                                 <span className="truncate">{e.candidateName}</span>
                                 {e.sessionType && (
                                   <span className="text-[9px] font-mono px-1 rounded bg-slate-200/80 border border-slate-300 shrink-0 font-medium text-slate-700">
-                                    {e.sessionType}
+                                    {formatDisplayTaskType(e.sessionType, mirageActive)}
                                   </span>
                                 )}
                               </div>
-                              {e.companyName && (
+                              {!mirageActive && e.companyName && (
                                 <div className="text-[9px] opacity-75 truncate flex items-center gap-1 mt-0.5">
                                   <Building2 size={9} className="shrink-0" />
                                   <span className="truncate">{e.companyName}</span>
                                 </div>
                               )}
-                              {e.candidateFeedbackComment && (
+                              {!mirageActive && e.candidateFeedbackComment && (
                                 <div className="text-[9px] text-emerald-700 truncate flex items-center gap-1 mt-0.5 font-medium">
                                   <MessageSquare size={8} className="shrink-0 text-emerald-600" />
                                   <span className="truncate">&ldquo;{e.candidateFeedbackComment}&rdquo;</span>
@@ -512,7 +516,7 @@ export default function CalendarPage() {
                               )}
                             </div>
                           ) : (
-                            <div className="font-medium truncate text-slate-800">{e.title}</div>
+                            <div className="font-medium truncate text-slate-800">{formatInterviewText(e.title, mirageActive)}</div>
                           )}
                         </div>
                       ))}
@@ -548,11 +552,11 @@ export default function CalendarPage() {
                 className="w-full flex items-center gap-3 p-3.5 rounded-xl bg-slate-50 border border-slate-200 hover:border-blue-300 hover:bg-white transition-all cursor-pointer text-left shadow-sm"
               >
                 <span className={`px-2 py-0.5 rounded text-[11px] font-semibold border ${typeColor[e.type]}`}>
-                  {e.sessionType || e.type}
+                  {formatDisplayTaskType(e.sessionType || (e.type === 'interview' ? 'Interview' : e.type), mirageActive)}
                 </span>
                 <div className="flex-1 min-w-0">
                   <div className="text-sm font-bold text-slate-900 truncate">
-                    {e.candidateName ? `${e.candidateName} — ${e.companyName || 'NetBounce'}` : e.title}
+                    {e.candidateName ? (mirageActive ? e.candidateName : `${e.candidateName} — ${e.companyName || 'NetBounce'}`) : formatInterviewText(e.title, mirageActive)}
                   </div>
                   {e.position && (
                     <div className="text-xs text-slate-500 font-medium truncate mt-0.5">
@@ -634,7 +638,7 @@ export default function CalendarPage() {
                       : 'bg-slate-100 text-slate-700 hover:text-slate-900 border border-slate-200'
                   }`}
                 >
-                  Interviews ({selectedDayActivities.filter(a => a.type === 'interview' || a.taskType === 'Interview').length})
+                  {mirageActive ? 'Mock Interviews' : 'Interviews'} ({selectedDayActivities.filter(a => a.type === 'interview' || a.taskType === 'Interview').length})
                 </button>
                 <button
                   type="button"
@@ -661,7 +665,9 @@ export default function CalendarPage() {
                 <div>
                   <h4 className="text-sm font-semibold text-slate-700">No activities scheduled</h4>
                   <p className="text-xs text-slate-500 mt-1 max-w-xs mx-auto">
-                    There are no sessions, tasks, or interviews scheduled for {formatDateString(selectedDateKey)}.
+                    {mirageActive
+                      ? `There are no sessions, tasks, or mock interviews scheduled for ${formatDateString(selectedDateKey)}.`
+                      : `There are no sessions, tasks, or interviews scheduled for ${formatDateString(selectedDateKey)}.`}
                   </p>
                 </div>
               </div>
@@ -699,7 +705,7 @@ export default function CalendarPage() {
                     <div className="flex items-center gap-2 shrink-0">
                       {act.sessionType && (
                         <span className={`px-2.5 py-0.5 rounded text-xs font-semibold border ${sessionBadgeStyles[act.sessionType] || 'bg-slate-100 text-slate-700 border-slate-200'}`}>
-                          {act.sessionType}
+                          {formatDisplayTaskType(act.sessionType, mirageActive)}
                         </span>
                       )}
                       <StatusBadge value={act.status || (act.type === 'interview' ? 'Scheduled' : 'Pending')} />
@@ -707,19 +713,21 @@ export default function CalendarPage() {
                   </div>
 
                   {/* Core Details Grid: Company, TE, Time */}
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1">
+                  <div className={`grid grid-cols-1 ${mirageActive ? 'sm:grid-cols-2' : 'sm:grid-cols-3'} gap-2.5 pt-1`}>
                     {/* Company Box */}
-                    <div className="flex items-center gap-2 bg-white p-2.5 rounded-lg border border-slate-200 shadow-sm">
-                      <div className="h-7 w-7 rounded-md bg-blue-50 border border-blue-200 flex items-center justify-center text-blue-700 shrink-0">
-                        <Building2 size={14} />
-                      </div>
-                      <div className="min-w-0">
-                        <div className="text-[10px] uppercase font-semibold text-slate-500 tracking-wider">Company</div>
-                        <div className="text-xs font-bold text-slate-900 truncate">
-                          {act.companyName || 'Not specified'}
+                    {!mirageActive && (
+                      <div className="flex items-center gap-2 bg-white p-2.5 rounded-lg border border-slate-200 shadow-sm">
+                        <div className="h-7 w-7 rounded-md bg-blue-50 border border-blue-200 flex items-center justify-center text-blue-700 shrink-0">
+                          <Building2 size={14} />
+                        </div>
+                        <div className="min-w-0">
+                          <div className="text-[10px] uppercase font-semibold text-slate-500 tracking-wider">Company</div>
+                          <div className="text-xs font-bold text-slate-900 truncate">
+                            {act.companyName || 'Not specified'}
+                          </div>
                         </div>
                       </div>
-                    </div>
+                    )}
 
                     {/* Assigned TE */}
                     <div className="flex items-center gap-2 bg-white p-2.5 rounded-lg border border-slate-200 shadow-sm">
@@ -741,7 +749,9 @@ export default function CalendarPage() {
                       </div>
                       <div className="min-w-0">
                         <div className="text-[10px] uppercase font-semibold text-slate-500 tracking-wider">
-                          {act.type === 'interview' || act.taskType === 'Interview' ? 'Interview Timing (EST)' : 'Session Schedule'}
+                          {act.type === 'interview' || act.taskType === 'Interview'
+                            ? (mirageActive ? 'Mock Interview Timing (EST)' : 'Interview Timing (EST)')
+                            : 'Session Schedule'}
                         </div>
                         <div className="text-xs font-bold text-slate-900 truncate">
                           {act.type === 'interview' || act.taskType === 'Interview'
@@ -755,7 +765,7 @@ export default function CalendarPage() {
                   </div>
 
                   {/* Remark Banner if present */}
-                  {act.remark && (
+                  {!mirageActive && act.remark && (
                     <div className="flex items-start gap-2 p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-xs">
                       <MessageSquare size={14} className="shrink-0 mt-0.5 text-amber-600" />
                       <div>
