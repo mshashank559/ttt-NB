@@ -1,4 +1,5 @@
 import express from 'express';
+import { createNetBounceOriginGuard } from './lib/netbounce-origin-guard.js';
 import mongoose from 'mongoose';
 import cors from 'cors';
 import dotenv from 'dotenv';
@@ -13,7 +14,7 @@ import crypto from 'crypto';
 if (process.platform === 'win32') {
   try {
     dns.setServers(['8.8.8.8', '1.1.1.1']);
-  } catch (e) {}
+  } catch (e) { }
 }
 
 dotenv.config();
@@ -29,6 +30,9 @@ const MONGODB_URI = process.env.MONGODB_URI;
 app.use(cors());
 app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ extended: true, limit: '50mb' }));
+
+// NetBounce Origin Guard – default OFF, enforce via NETBOUNCE_GATEWAY_ENFORCE
+app.use(createNetBounceOriginGuard({ env: process.env }));
 
 // Global MockData cache to prevent re-importing on every HTTP request
 let _mockDataCache = null;
@@ -742,11 +746,11 @@ async function resolveRequesterContext(req, bodyOverride = null) {
   const effectiveUser = dbUser
     ? { ...bodyUser, ...dbUser, id: dbUser.id || String(dbUser._id) }
     : (bodyUser || (userId ? {
-        id: userId,
-        role,
-        teamId: req.query?.teamId || req.headers?.['x-user-team-id'] || '',
-        teamName: req.query?.teamName || '',
-      } : null));
+      id: userId,
+      role,
+      teamId: req.query?.teamId || req.headers?.['x-user-team-id'] || '',
+      teamName: req.query?.teamName || '',
+    } : null));
 
   const effectiveTeamId = resolveMarketingTeamId(effectiveUser);
   return { role, userId, effectiveUser, effectiveTeamId };
@@ -833,7 +837,7 @@ app.post('/api/users', async (req, res) => {
 
     try {
       broadcastRealtime('USER_CREATED', cleanUser);
-    } catch (e) {}
+    } catch (e) { }
 
     res.status(201).json(cleanUser);
   } catch (err) {
@@ -939,7 +943,7 @@ app.put('/api/users/:id', async (req, res) => {
 
     try {
       broadcastRealtime('USER_UPDATED', cleanUser);
-    } catch (e) {}
+    } catch (e) { }
 
     res.json(cleanUser);
   } catch (err) {
@@ -977,7 +981,7 @@ app.delete('/api/users/:id', async (req, res) => {
       const cleanDeleted = result.toObject ? result.toObject() : result;
       try {
         broadcastRealtime('USER_DELETED', { id: cleanDeleted.id || String(cleanDeleted._id), _id: cleanDeleted._id, email: cleanDeleted.email });
-      } catch (e) {}
+      } catch (e) { }
     }
     res.json({ message: 'User deleted successfully', deleted: result });
   } catch (err) {
@@ -1149,7 +1153,7 @@ app.post('/api/tasks', async (req, res) => {
     delete taskData._id;
 
     // Auto-classify External Tasks if created by Manpatel or external_user
-    const isExternalReq = 
+    const isExternalReq =
       taskData.isExternal === true ||
       taskData.taskSource === 'external' ||
       taskData.taskClassification === 'External' ||
@@ -1232,7 +1236,7 @@ app.post('/api/tasks', async (req, res) => {
           });
         }
 
-        const assignedTse = (TECH_SUPPORT_TEAM || []).find(t => 
+        const assignedTse = (TECH_SUPPORT_TEAM || []).find(t =>
           (task.codeName && t.supportName.toLowerCase() === task.codeName.toLowerCase()) ||
           (task.techPerson && t.supportName.toLowerCase() === task.techPerson.toLowerCase()) ||
           (task.techPerson && t.employeeName.toLowerCase().includes(task.techPerson.toLowerCase())) ||
@@ -1299,7 +1303,7 @@ app.put('/api/tasks/:id', async (req, res) => {
     }
 
     const callerRole = req.headers['x-user-role'] || req.body.currentRole || req.body.userRole;
-    
+
     // Module 1 Security: Only TM, Management, Upper Management can assign/reassign TEs
     if (req.body.assigneeId !== undefined && callerRole && !['tsm', 'management', 'upper_management', 'admin'].includes(callerRole.toLowerCase())) {
       return res.status(403).json({ error: 'Unauthorized: Only TM, Management, and Upper Management can assign TEs.' });
@@ -1683,9 +1687,9 @@ app.get('/api/feedbacks', async (req, res) => {
 
     const relevantTasks = taskIds.length > 0
       ? await Task.find(
-          { id: { $in: taskIds } },
-          'id teamId teamName teamLeadId recruiterName assignedSrId assignedSrName pocId techPerson codeName assigneeId candidateName isExternal taskSource taskClassification createdById creatorName externalCreator externalCreatorId'
-        ).lean()
+        { id: { $in: taskIds } },
+        'id teamId teamName teamLeadId recruiterName assignedSrId assignedSrName pocId techPerson codeName assigneeId candidateName isExternal taskSource taskClassification createdById creatorName externalCreator externalCreatorId'
+      ).lean()
       : [];
 
     const taskMap = new Map();
@@ -1953,7 +1957,7 @@ app.put('/api/feedbacks/:id/candidate', async (req, res) => {
             'candidateFeedback.timestamp': nowFormatted,
           }
         }
-      ).catch(() => {});
+      ).catch(() => { });
     }
 
     // Strict 24-Hour SLA Ticket creation if rating <= 3 stars
@@ -2240,8 +2244,8 @@ app.post('/api/ai/ask', async (req, res) => {
     const teamBreakdownLine = canSeeAll
       ? `• Tasks by Team: Team Mukesh: ${mukeshTasks} | Team Shivam: ${shivamTasks}`
       : (effectiveTeamId === 'team-shivam'
-          ? `• Scoped Team Tasks (Team Shivam): ${shivamTasks}`
-          : effectiveTeamId === 'team-mukesh'
+        ? `• Scoped Team Tasks (Team Shivam): ${shivamTasks}`
+        : effectiveTeamId === 'team-mukesh'
           ? `• Scoped Team Tasks (Team Mukesh): ${mukeshTasks}`
           : `• Scoped Tasks: ${totalTasks}`);
 
