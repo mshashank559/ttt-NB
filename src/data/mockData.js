@@ -915,10 +915,120 @@ export const isExternalRecord = (item) => {
   );
 };
 
+// Canonical Team Lead IDs
+export const MUKESH_TL_IDS = ['u-1791911058812'];
+export const SHIVAM_TL_IDS = ['u-1791911115518', 'u-1796073475398'];
+
+// Resolve canonical teamId for Marketing TL / Marketing SR (fail-safe against stale user team metadata)
+export const resolveMarketingTeamId = (user) => {
+  if (!user) return '';
+  const role = (user.role || '').toLowerCase();
+  const id = String(user.id || user._id || '').trim();
+  const name = (user.name || '').toLowerCase().trim();
+  const email = (user.email || '').toLowerCase().trim();
+  const rawTeamId = (user.teamId || user.team || '').toLowerCase().trim();
+  const rawTeamName = (user.teamName || '').toLowerCase().trim();
+  const leadId = String(user.teamLeadId || '').trim();
+
+  if (role === 'external_user' || id === 'u-manpatel-01' || name === 'manpatel') return 'external';
+
+  // For Marketing TL, authoritatively map Shivam / Mukesh identity first
+  if (role === 'marketing_tl') {
+    if (SHIVAM_TL_IDS.includes(id) || name.includes('shivam') || email.includes('shivam')) {
+      return 'team-shivam';
+    }
+    if (MUKESH_TL_IDS.includes(id) || name.includes('mukesh') || email.includes('mukesh')) {
+      return 'team-mukesh';
+    }
+  }
+
+  if (rawTeamId) return rawTeamId;
+  if (SHIVAM_TL_IDS.includes(id) || SHIVAM_TL_IDS.includes(leadId) || rawTeamName.includes('shivam')) {
+    return 'team-shivam';
+  }
+  if (MUKESH_TL_IDS.includes(id) || MUKESH_TL_IDS.includes(leadId) || rawTeamName.includes('mukesh')) {
+    return 'team-mukesh';
+  }
+  if (role === 'marketing_tl' && id) return `team-${id}`;
+  return '';
+};
+
+export const resolveMarketingTeamName = (teamId, user = null) => {
+  if (teamId === 'team-shivam') return 'Team Shivam';
+  if (teamId === 'team-mukesh') return 'Team Mukesh';
+  if (teamId === 'external') return 'External';
+  return user?.teamName || '';
+};
+
+// Resolve canonical team ownership for any task, interview, feedback, SLA ticket, or notification
+export const getRecordTeamId = (item, allUsers = [], allTasks = []) => {
+  if (!item) return '';
+  if (isExternalRecord(item)) return 'external';
+
+  const cName = (item.candidateName || '').toLowerCase().trim();
+  if (cName.includes('samanvi arcot') || cName.includes('mayuri kate')) {
+    return 'team-shivam';
+  }
+
+  const tId = (item.teamId || item.team || item.marketingTeam || '').toLowerCase().trim();
+  const tName = (item.teamName || '').toLowerCase().trim();
+  const tLead = String(item.teamLeadId || '').trim();
+
+  if (tId === 'team-shivam' || tName.includes('shivam') || SHIVAM_TL_IDS.includes(tLead)) {
+    return 'team-shivam';
+  }
+  if (tId === 'team-mukesh' || tName.includes('mukesh') || MUKESH_TL_IDS.includes(tLead)) {
+    return 'team-mukesh';
+  }
+  if (tId) return tId;
+
+  // Resolve via linked task when item is a feedback / SLA ticket / notification
+  const linkedTaskId = item.taskId || (item.interviewId && String(item.interviewId).startsWith('fb-task-') ? String(item.interviewId).replace('fb-task-', '') : null);
+  if (linkedTaskId && Array.isArray(allTasks) && allTasks.length > 0) {
+    const linked = allTasks.find(t => String(t.id) === String(linkedTaskId));
+    if (linked) {
+      const linkedTeam = getRecordTeamId(linked, allUsers, []);
+      if (linkedTeam) return linkedTeam;
+    }
+  }
+
+  // Resolve via assigned SR / POC / creator in users roster
+  if (Array.isArray(allUsers) && allUsers.length > 0) {
+    const srIds = [item.assignedSrId, item.pocId, item.createdById, item.creatorId, item.recruiterId].filter(Boolean).map(String);
+    const srNames = [item.assignedSrName, item.recruiterName, item.createdByName].filter(Boolean).map(s => String(s).toLowerCase().trim());
+    const owner = allUsers.find(u =>
+      (u.role === 'marketing_sr' || u.role === 'marketing_tl') && (
+        srIds.includes(String(u.id)) ||
+        (u.empId && srIds.includes(String(u.empId))) ||
+        (u.tttNbId && srIds.includes(String(u.tttNbId))) ||
+        (u.name && srNames.includes(u.name.toLowerCase().trim()))
+      )
+    );
+    if (owner) {
+      const ownerTeam = resolveMarketingTeamId(owner);
+      if (ownerTeam) return ownerTeam;
+    }
+  }
+
+  return '';
+};
+
+export const doesRecordBelongToTeam = (item, targetTeamId, allUsers = [], allTasks = []) => {
+  if (!item || !targetTeamId) return false;
+  const cleanTarget = String(targetTeamId).toLowerCase().trim();
+  if (cleanTarget === 'external') return isExternalRecord(item);
+  if (isExternalRecord(item)) return false;
+
+  const recordTeam = getRecordTeamId(item, allUsers, allTasks);
+  if (recordTeam) return recordTeam === cleanTarget;
+
+  return false;
+};
+
 // Strict Central Data Scoping Filter
-export const filterAuthorizedData = (items, currentUser, currentRole) => {
+export const filterAuthorizedData = (items, currentUser, currentRole, allUsers = [], allTasks = []) => {
   if (!items || !Array.isArray(items)) return [];
-  if (!currentUser || !currentRole) return items;
+  if (!currentUser || !currentRole) return [];
 
   // 1. Management & Upper Management: authorized cross-team access with real names & code names
   if (currentRole === 'management' || currentRole === 'upper_management') {
@@ -977,6 +1087,7 @@ export const filterAuthorizedData = (items, currentUser, currentRole) => {
     const currentEmpId = currentUser.empId || currentUser.tttNbId;
     const currentName = (currentUser.name || '').toLowerCase().trim();
     const currentEmail = (currentUser.email || '').toLowerCase().trim();
+    const srTeamId = resolveMarketingTeamId(currentUser);
 
     const isNameMatch = (targetName) => {
       if (!targetName || !currentName) return false;
@@ -993,6 +1104,8 @@ export const filterAuthorizedData = (items, currentUser, currentRole) => {
     return items
       .filter(item => {
         if (!item || isExternalRecord(item)) return false;
+        const itemTeam = getRecordTeamId(item, allUsers, allTasks);
+        if (srTeamId && itemTeam && itemTeam !== srTeamId) return false;
         const isMyItem = Boolean(
           (item.pocId && (item.pocId === currentId || (currentEmpId && item.pocId === currentEmpId))) ||
           (item.assignedSrId && (item.assignedSrId === currentId || (currentEmpId && item.assignedSrId === currentEmpId))) ||
@@ -1006,47 +1119,23 @@ export const filterAuthorizedData = (items, currentUser, currentRole) => {
       .map(item => sanitizeForIdentityPrivacy(item, currentRole));
   }
 
-  // 4. Marketing TL (Mukesh, Shivam, Vijesh):
-  // Can ONLY see candidates belonging to their own team + code names only (External tasks strictly forbidden)
+  // 4. Marketing TL (Mukesh, Shivam, etc.):
+  // STRICT DATA ISOLATION: Can ONLY see candidates/feedback/tasks belonging exclusively to their own team (External tasks strictly forbidden)
   if (currentRole === 'marketing_tl') {
-    const currentTeamId = currentUser.teamId || currentUser.team || (
-      currentUser?.id === 'u-1791911058812' || (currentUser?.name || '').toLowerCase().includes('mukesh') ? 'team-mukesh' :
-      currentUser?.id === 'u-1791911115518' || (currentUser?.name || '').toLowerCase().includes('shivam') ? 'team-shivam' : ''
-    );
-    const currentUserId = currentUser.id;
-    const currentTeamName = (currentUser.teamName || (currentTeamId === 'team-shivam' ? 'Team Shivam' : currentTeamId === 'team-mukesh' ? 'Team Mukesh' : '')).toLowerCase();
+    const currentTeamId = resolveMarketingTeamId(currentUser);
+    if (!currentTeamId) return [];
 
     return items
-      .filter(item => {
-        if (isExternalRecord(item)) return false;
-        const cName = (item.candidateName || '').toLowerCase().trim();
-        // Strict candidate team isolation: Samanvi Arcot & Mayuri Kate belong exclusively to Team Shivam
-        if (cName.includes('samanvi arcot') || cName.includes('mayuri kate')) {
-          if (currentTeamId === 'team-mukesh') return false;
-          if (currentTeamId === 'team-shivam') return true;
-        }
-
-        const itemTeamId = (item.teamId || item.team || item.marketingTeam || '').toLowerCase();
-        const itemTeamName = (item.teamName || '').toLowerCase();
-        const itemLeadId = item.teamLeadId || '';
-
-        const matchesTeamId = currentTeamId && (
-          itemTeamId === currentTeamId.toLowerCase() ||
-          (currentTeamId === 'team-shivam' && (itemTeamName.includes('shivam') || itemLeadId === 'u-1791911115518')) ||
-          (currentTeamId === 'team-mukesh' && (itemTeamName.includes('mukesh') || itemLeadId === 'u-1791911058812'))
-        );
-        const matchesTeamLeadId = itemLeadId && (itemLeadId === currentUserId || (currentUserId === 'u-1791911115518' && itemLeadId === 'u-1791911115518') || (currentUserId === 'u-1791911058812' && itemLeadId === 'u-1791911058812'));
-        const matchesTeamName = currentTeamName && itemTeamName && (itemTeamName.includes(currentTeamName) || currentTeamName.includes(itemTeamName));
-        return matchesTeamId || matchesTeamLeadId || matchesTeamName;
-      })
+      .filter(item => doesRecordBelongToTeam(item, currentTeamId, allUsers, allTasks))
       .map(item => sanitizeForIdentityPrivacy(item, currentRole));
   }
 
   // 5. Marketing SR (Senior Recruiter):
   // STRICT DATA ISOLATION: SRS users can ONLY view their own interviews, related feedback, and assigned tasks,
-  // without having access to other team members’ data.
+  // strictly scoped within their own team without access to other teams or other team members' data.
   if (currentRole === 'marketing_sr') {
     if (!currentUser) return [];
+    const srTeamId = resolveMarketingTeamId(currentUser);
     const userIds = new Set([
       currentUser.id,
       currentUser._id ? String(currentUser._id) : null,
@@ -1075,6 +1164,10 @@ export const filterAuthorizedData = (items, currentUser, currentRole) => {
       .filter(item => {
         if (!item || isExternalRecord(item)) return false;
 
+        // Prevent cross-team items even if an SR name loosely matches
+        const itemTeam = getRecordTeamId(item, allUsers, allTasks);
+        if (srTeamId && itemTeam && itemTeam !== srTeamId) return false;
+
         // Direct assignment check: ONLY user's own items!
         const isMyItem = Boolean(
           (item.assignedSrId && userIds.has(item.assignedSrId)) ||
@@ -1101,7 +1194,7 @@ export const filterAuthorizedData = (items, currentUser, currentRole) => {
     return items.filter(item => isExternalRecord(item));
   }
 
-  return items;
+  return [];
 };
 
 // Maps a Task record to standard Interview schema for pipeline display & stages

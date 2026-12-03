@@ -36,17 +36,23 @@ export async function askNbAi({
 }) {
   // 1. Primary: Direct Live Query to MongoDB Atlas via Backend Server
   try {
+    const aiPayload = {
+      query,
+      conversationHistory,
+      currentRole: dashboardContext?.currentRole || null,
+      currentUser: dashboardContext?.currentUser || null,
+    };
     let backendRes = await fetch('/api/ai/ask', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ query, conversationHistory }),
+      body: JSON.stringify(aiPayload),
     }).catch(() => null);
 
     if ((!backendRes || !backendRes.ok) && typeof window !== 'undefined' && window.location.protocol !== 'https:') {
       backendRes = await fetch('http://15.206.84.122/api/ai/ask', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ query, conversationHistory }),
+        body: JSON.stringify(aiPayload),
       }).catch(() => null);
     }
 

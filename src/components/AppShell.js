@@ -11,7 +11,7 @@ import AvatarPickerModal from './AvatarPickerModal';
 import NbAiPanel from './NbAiPanel';
 import MirageAuthModal from './MirageAuthModal';
 import { useApp } from '../context/AppContext';
-import { ROLES, permissionsByRole, sortTasksByInterviewPriority, formatDisplayTaskTitle, formatInterviewText } from '../data/mockData';
+import { ROLES, permissionsByRole, sortTasksByInterviewPriority, formatDisplayTaskTitle, formatInterviewText, roleIsMarketing, resolveMarketingTeamId } from '../data/mockData';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from './ui/tooltip';
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel,
@@ -320,9 +320,19 @@ const Sidebar = ({ mobile, onClose, onOpenAvatarModal }) => {
 };
 
 const CommandPalette = () => {
-  const { cmdOpen, setCmdOpen, tasks, visibleInterviews, users, currentRole, candidateSagaEnabled } = useApp();
+  const { cmdOpen, setCmdOpen, tasks, visibleInterviews, users, currentRole, currentUser, candidateSagaEnabled } = useApp();
   const mirageActive = !candidateSagaEnabled;
   const navigate = useNavigate();
+  const myTeamId = resolveMarketingTeamId(currentUser);
+  const scopedPeople = (users || []).filter(u => {
+    if (roleIsMarketing(currentRole)) {
+      if (u.role === 'marketing_tl' || u.role === 'marketing_sr') {
+        return !myTeamId || resolveMarketingTeamId(u) === myTeamId;
+      }
+      return false;
+    }
+    return currentRole !== 'external_user';
+  });
 
   useEffect(() => {
     const handler = (e) => {
@@ -373,9 +383,9 @@ const CommandPalette = () => {
             </CommandItem>
           ))}
         </CommandGroup>
-        {currentRole !== 'external_user' && (
+        {currentRole !== 'external_user' && scopedPeople.length > 0 && (
           <CommandGroup heading="People">
-            {users.slice(0, 6).map(u => (
+            {scopedPeople.slice(0, 6).map(u => (
               <CommandItem key={u.id} onSelect={() => go('/team')}>{u.name} — {u.dept}</CommandItem>
             ))}
           </CommandGroup>

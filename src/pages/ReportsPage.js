@@ -12,7 +12,7 @@ import autoTable from 'jspdf-autotable';
 
 import { useApp } from '../context/AppContext';
 import { PageHeader, SectionCard, StatusBadge, Pagination } from '../components/common';
-import { calculateOverallRating, TECH_SUPPORT_TEAM, roleIsMarketing, TSE_IDS, getTseId, getTseRealName, formatDisplayTaskType, formatInterviewText } from '../data/mockData';
+import { calculateOverallRating, TECH_SUPPORT_TEAM, roleIsMarketing, TSE_IDS, getTseId, getTseRealName, formatDisplayTaskType, formatInterviewText, getRecordTeamId, resolveMarketingTeamName } from '../data/mockData';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '../components/ui/dialog';
 
 // Performance Classification Utility (Configurable thresholds)
@@ -259,9 +259,9 @@ export default function ReportsPage() {
         candidateEmail: t.candidateEmail || fb?.candidateEmail || '',
         recruiterName: t.assignedSrName || t.recruiterName || fb?.recruiterName || 'Senior Recruiter',
         pocId: t.assignedSrId || t.pocId || fb?.pocId || '',
-        teamId: t.teamId || fb?.teamId || 'team-mukesh',
+        teamId: t.teamId || fb?.teamId || getRecordTeamId(t, users, tasks) || '',
         teamLeadId: t.teamLeadId || fb?.teamLeadId || '',
-        teamName: t.teamName || fb?.teamName || 'Team Mukesh',
+        teamName: t.teamName || fb?.teamName || resolveMarketingTeamName(t.teamId || fb?.teamId || getRecordTeamId(t, users, tasks)) || '',
         jobRole: t.position || fb?.jobRole || 'Software Engineer',
         company: t.companyName || t.company || fb?.company || '',
         round: t.taskType || fb?.round || 'Interview',
@@ -1501,8 +1501,8 @@ export default function ReportsPage() {
             <option value="not_reviewed">Not Reviewed</option>
           </select>
 
-          {/* Workflow Filter (All | Internal | External) - Internal roles only */}
-          {currentRole !== 'external_user' && (
+          {/* Workflow Filter (All | Internal | External) - Admin/TM roles only */}
+          {currentRole !== 'external_user' && !roleIsMarketing(currentRole) && (
             <select
               value={workflowFilter}
               onChange={(e) => setWorkflowFilter(e.target.value)}

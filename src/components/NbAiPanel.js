@@ -5,7 +5,7 @@ import AiEnergyOrb from './AiEnergyOrb';
 import { useApp } from '../context/AppContext';
 import { askNbAi } from '../services/groqService';
 import { buildOperationalDatabaseSnapshot, generateLocalDashboardAnswer } from '../services/dashboardDataAggregator';
-import { formatInterviewText } from '../data/mockData';
+import { formatInterviewText, resolveMarketingTeamId, roleIsMarketing } from '../data/mockData';
 
 // Clean text formatter that removes raw ** and highlights text cleanly
 const formatMessageText = (text) => {
@@ -86,8 +86,13 @@ export default function NbAiPanel({ isOpen, onClose }) {
     setInputText('');
     setIsThinking(true);
 
-    // Compute live operational database snapshot in real-time (mask restricted fields if Mirage Stealth is ON)
+    // Compute live operational database snapshot in real-time (strict team isolation + Mirage stealth masking)
     const rawIv = (interviews && interviews.length) ? interviews : (visibleInterviews || []);
+    const myTeamId = resolveMarketingTeamId(currentUser);
+    const scopedAiUsers = (roleIsMarketing(currentRole) && myTeamId)
+      ? (users || []).filter(u => (u.role === 'marketing_tl' || u.role === 'marketing_sr') ? resolveMarketingTeamId(u) === myTeamId : false)
+      : (currentRole === 'external_user' ? [currentUser].filter(Boolean) : users);
+
     const snapshotData = buildOperationalDatabaseSnapshot({
       tasks: mirageActive
         ? (tasks || []).map(({ companyName, company, remark, completionRemark, ...rest }) => ({ ...rest, title: formatInterviewText(rest.candidateName || rest.title, true) }))
@@ -96,7 +101,7 @@ export default function NbAiPanel({ isOpen, onClose }) {
       interviews: mirageActive
         ? rawIv.map(({ company, companyName, ...rest }) => rest)
         : rawIv,
-      users,
+      users: scopedAiUsers,
       currentUser,
       currentRole,
     });
@@ -105,6 +110,15 @@ export default function NbAiPanel({ isOpen, onClose }) {
       const dashboardContext = {
         ...snapshotData,
         currentUserName: currentUser?.name || 'Shashank Mishra',
+        currentRole,
+        currentUser: currentUser ? {
+          id: currentUser.id,
+          name: currentUser.name,
+          email: currentUser.email,
+          role: currentUser.role,
+          teamId: myTeamId || currentUser.teamId,
+          teamName: currentUser.teamName,
+        } : null,
       };
 
       // Call Real Groq LPU Cloud AI with full operational database

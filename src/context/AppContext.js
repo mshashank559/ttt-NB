@@ -24,6 +24,8 @@ import {
   TSM_IDS,
   getTseRealName,
   isExternalRecord,
+  resolveMarketingTeamId,
+  resolveMarketingTeamName,
 } from '../data/mockData';
 import { DEFAULT_AVATAR } from '../data/avatars';
 
@@ -408,21 +410,35 @@ export const AppProvider = ({ children }) => {
   }, [handleIncomingRealtimeEvent]);
 
   // Live Sync with MongoDB Atlas Backend (Mumbai Region)
+  const resolvedCurrentTeamId = useMemo(() => resolveMarketingTeamId(sessionUser || users.find(u => u.id === currentUserId)), [sessionUser, users, currentUserId]);
+
   React.useEffect(() => {
     const fetchLiveData = async (force = false) => {
-      if (isFetchingRef.current) return;
+      if (isFetchingRef.current && !force) return;
       if (!force && typeof document !== 'undefined' && document.hidden) return;
       isFetchingRef.current = true;
       try {
         pollCountRef.current = (pollCountRef.current || 0) + 1;
         const shouldFetchSecondary = force || (pollCountRef.current % 3 === 1);
 
+        const activeUserObj = sessionUser || users.find(u => u.id === currentUserId || u.email === currentUserId);
+        const activeUserId = activeUserObj?.id || activeUserObj?._id || currentUserId || '';
+        const activeTeamId = resolveMarketingTeamId(activeUserObj) || resolvedCurrentTeamId || '';
+        const activeTeamName = resolveMarketingTeamName(activeTeamId, activeUserObj) || '';
+
+        const scopeParams = new URLSearchParams();
+        if (currentRole) scopeParams.set('role', currentRole);
+        if (activeUserId) scopeParams.set('userId', String(activeUserId));
+        if (activeTeamId) scopeParams.set('teamId', activeTeamId);
+        if (activeTeamName) scopeParams.set('teamName', activeTeamName);
+        const scopeQs = scopeParams.toString() ? `?${scopeParams.toString()}` : '';
+
         const [tasksRes, feedbacksRes, usersRes, healthRes, slaRes, flagsRes] = await Promise.all([
-          fetch('/api/tasks').catch(() => null),
-          fetch('/api/feedbacks').catch(() => null),
-          shouldFetchSecondary ? fetch('/api/users').catch(() => null) : Promise.resolve(null),
+          fetch(`/api/tasks${scopeQs}`).catch(() => null),
+          fetch(`/api/feedbacks${scopeQs}`).catch(() => null),
+          shouldFetchSecondary ? fetch(`/api/users${scopeQs}`).catch(() => null) : Promise.resolve(null),
           (!dbConnected || shouldFetchSecondary) ? fetch('/api/health').catch(() => null) : Promise.resolve(null),
-          shouldFetchSecondary ? fetch('/api/sla-tickets').catch(() => null) : Promise.resolve(null),
+          shouldFetchSecondary ? fetch(`/api/sla-tickets${scopeQs}`).catch(() => null) : Promise.resolve(null),
           fetch('/api/feature-flags').catch(() => null),
         ]);
 
@@ -634,7 +650,7 @@ export const AppProvider = ({ children }) => {
         document.removeEventListener('visibilitychange', handleVisibility);
       }
     };
-  }, [dbConnected]);
+  }, [dbConnected, currentRole, currentUserId, resolvedCurrentTeamId]);
 
   // Sync feedbacks to localStorage whenever changed
   const updateFeedbacksWithStorage = useCallback((updater) => {
@@ -676,7 +692,17 @@ export const AppProvider = ({ children }) => {
           (u.empId && sessionUser.empId && u.empId === sessionUser.empId)
         ))
       );
-    return (users || []).find(match) || (USERS || []).find(match) || sessionUser || getUserById(currentUserId) || null;
+    const found = (users || []).find(match) || (USERS || []).find(match) || sessionUser || getUserById(currentUserId) || null;
+    if (!found) return null;
+    const canonicalTeamId = resolveMarketingTeamId(found);
+    if (canonicalTeamId && found.role === 'marketing_tl' && found.teamId !== canonicalTeamId) {
+      return {
+        ...found,
+        teamId: canonicalTeamId,
+        teamName: resolveMarketingTeamName(canonicalTeamId, found) || found.teamName,
+      };
+    }
+    return found;
   }, [currentUserId, sessionUser, users]);
 
   const updateUserAvatar = useCallback((url) => {
@@ -773,30 +799,50 @@ export const AppProvider = ({ children }) => {
       return prev;
     });
 
-    const finalRole = user.role || roleId;
-    const finalUserId = user.email || user.id || user._id || user.empId;
+    const canonicalTeam = resolveMarketingTeamId(user);
+    const normalizedUser = canonicalTeam && user.role === 'marketing_tl'
+      ? { ...user, teamId: canonicalTeam, teamName: resolveMarketingTeamName(canonicalTeam, user) || user.teamName }
+      : user;
+
+    // Clear previous session cached records so another team's tasks/feedbacks never leak across logins
+    if (currentUserId && currentUserId !== (normalizedUser.email || normalizedUser.id || normalizedUser._id)) {
+      setTasks([]);
+      setFeedbacks([]);
+      setSlaTickets([]);
+      setNotifications([]);
+      if (typeof window !== 'undefined') {
+        try {
+          localStorage.removeItem('ttt_tasks');
+          localStorage.removeItem('ttt_feedbacks');
+          localStorage.removeItem('ttt_sla_tickets');
+        } catch (e) {}
+      }
+    }
+
+    const finalRole = normalizedUser.role || roleId;
+    const finalUserId = normalizedUser.email || normalizedUser.id || normalizedUser._id || normalizedUser.empId;
     setCurrentRole(finalRole);
     setCurrentUserId(finalUserId);
-    setSessionUser(user);
+    setSessionUser(normalizedUser);
 
     if (typeof window !== 'undefined') {
       try {
         localStorage.setItem('ttt_session_role', finalRole);
         localStorage.setItem('ttt_session_user_id', String(finalUserId));
-        localStorage.setItem('ttt_session_user', JSON.stringify(user));
+        localStorage.setItem('ttt_session_user', JSON.stringify(normalizedUser));
       } catch (e) {}
     }
 
-    if (user?.avatar) {
-      setUserAvatar(user.avatar);
+    if (normalizedUser?.avatar) {
+      setUserAvatar(normalizedUser.avatar);
       if (typeof window !== 'undefined') {
         try {
-          localStorage.setItem('ttt_user_avatar', user.avatar);
+          localStorage.setItem('ttt_user_avatar', normalizedUser.avatar);
         } catch (e) {}
       }
     }
-    toast.success(`Signed in as ${user?.name || ROLES[finalRole]?.label || finalRole}`);
-  }, [users]);
+    toast.success(`Signed in as ${normalizedUser?.name || ROLES[finalRole]?.label || finalRole}`);
+  }, [users, currentUserId]);
 
   const logout = useCallback(() => {
     setCurrentRole(null);
@@ -805,11 +851,18 @@ export const AppProvider = ({ children }) => {
     setMirageSession(null);
     setMirageTriggerToken(null);
     setMirageModalOpen(false);
+    setTasks([]);
+    setFeedbacks([]);
+    setSlaTickets([]);
+    setNotifications([]);
     if (typeof window !== 'undefined') {
       try {
         localStorage.removeItem('ttt_session_role');
         localStorage.removeItem('ttt_session_user_id');
         localStorage.removeItem('ttt_session_user');
+        localStorage.removeItem('ttt_tasks');
+        localStorage.removeItem('ttt_feedbacks');
+        localStorage.removeItem('ttt_sla_tickets');
         sessionStorage.removeItem('ttt_mirage_session');
       } catch (e) {}
     }
@@ -1218,9 +1271,15 @@ export const AppProvider = ({ children }) => {
       task.externalCreator === 'Manpatel'
     );
 
+    const srOwner = task.assignedSrId ? (users || []).find(u => u.id === task.assignedSrId || u.empId === task.assignedSrId) : null;
+    const inferredTeamId = srOwner
+      ? resolveMarketingTeamId(srOwner)
+      : ((currentRole === 'marketing_tl' || currentRole === 'marketing_sr') ? resolveMarketingTeamId(currentUser) : '');
     const assignedTeam = isTaskExt
       ? { id: 'external', name: 'External', leadId: 'u-manpatel-01', leadName: 'Manpatel' }
-      : (MARKETING_TEAMS.find(t => t.id === task.teamId || t.name === task.teamName) || MARKETING_TEAMS[0]);
+      : (MARKETING_TEAMS.find(t => t.id === task.teamId || t.name === task.teamName)
+          || MARKETING_TEAMS.find(t => t.id === inferredTeamId)
+          || (inferredTeamId ? { id: inferredTeamId, name: resolveMarketingTeamName(inferredTeamId, currentUser) || inferredTeamId, leadId: currentUser?.id || '' } : MARKETING_TEAMS[0]));
     const codeName = assignee?.codeName || getTseCodeName(assignee?.name);
 
     const newTask = {
@@ -1352,7 +1411,12 @@ export const AppProvider = ({ children }) => {
             return updated;
           });
         }
-        fetch('/api/feedbacks')
+        const sp = new URLSearchParams();
+        if (currentRole) sp.set('role', currentRole);
+        if (currentUser?.id) sp.set('userId', String(currentUser.id));
+        const ct = resolveMarketingTeamId(currentUser);
+        if (ct) sp.set('teamId', ct);
+        fetch(`/api/feedbacks${sp.toString() ? `?${sp.toString()}` : ''}`)
           .then(res => res.json())
           .then(list => {
             if (Array.isArray(list) && list.length > 0) {
@@ -1373,10 +1437,18 @@ export const AppProvider = ({ children }) => {
       message: `${id}: ${candidateName} (${taskType}) assigned to ${assignee?.name || 'TE'}`,
       time: 'just now',
       read: false,
+      taskId: id,
+      teamId: newTask.teamId,
+      teamName: newTask.teamName,
+      teamLeadId: newTask.teamLeadId,
+      assignedSrId: newTask.assignedSrId,
+      assignedSrName: newTask.assignedSrName,
+      assigneeId: newTask.assigneeId,
+      isExternal: newTask.isExternal,
     }, ...prev]);
     toast.success('Task created successfully.');
     return newTask;
-  }, [tasks.length, currentUser, updateFeedbacksWithStorage]);
+  }, [tasks.length, currentUser, currentRole, users, updateFeedbacksWithStorage]);
 
   const updateTask = useCallback((id, patch, note) => {
     const resolvedId = (id && id !== 'undefined') ? id : (patch?.id || patch?._id || '');
@@ -1651,6 +1723,7 @@ export const AppProvider = ({ children }) => {
       return { ...iv, feedback, feedbackSubmitted: true, status: newStatus, interviewOutcome: outcome };
     }));
 
+    const targetTask = (tasks || []).find(t => t.id === interviewId || t.id === taskId);
     setNotifications(prev => [{
       id: `n-${Date.now()}`,
       type: 'interview',
@@ -1658,6 +1731,14 @@ export const AppProvider = ({ children }) => {
       message: `${interviewId}: ${newStatus} (${outcome})`,
       time: 'just now',
       read: false,
+      taskId: targetTask?.id || taskId,
+      teamId: targetTask?.teamId,
+      teamName: targetTask?.teamName,
+      teamLeadId: targetTask?.teamLeadId,
+      assignedSrId: targetTask?.assignedSrId,
+      assignedSrName: targetTask?.assignedSrName,
+      assigneeId: targetTask?.assigneeId,
+      isExternal: targetTask?.isExternal,
     }, ...prev]);
     toast.success('Interview status and outcome updated successfully.');
   }, [currentUser, currentRole, updateTask, addMarketingReview, updateFeedbacksWithStorage]);
@@ -2018,8 +2099,8 @@ export const AppProvider = ({ children }) => {
 
   // Centrally Scoped Datasets Enforcing Role-Based Visibility, Team Isolation & Identity Privacy
   const scopedTasks = useMemo(() => {
-    return filterAuthorizedData(tasks, currentUser, currentRole);
-  }, [tasks, currentUser, currentRole]);
+    return filterAuthorizedData(tasks, currentUser, currentRole, users, tasks);
+  }, [tasks, currentUser, currentRole, users]);
 
   // Derive all interview records dynamically from tasks + feedbacks + standalone interviews
   const rawInterviews = useMemo(() => {
@@ -2035,21 +2116,46 @@ export const AppProvider = ({ children }) => {
   }, [tasks, feedbacks, interviews]);
 
   const scopedInterviews = useMemo(() => {
-    return filterAuthorizedData(rawInterviews, currentUser, currentRole);
-  }, [rawInterviews, currentUser, currentRole]);
+    return filterAuthorizedData(rawInterviews, currentUser, currentRole, users, tasks);
+  }, [rawInterviews, currentUser, currentRole, users, tasks]);
 
   const scopedFeedbacks = useMemo(() => {
     if (!candidateSagaEnabled) return [];
-    return filterAuthorizedData(feedbacks, currentUser, currentRole);
-  }, [feedbacks, currentUser, currentRole, candidateSagaEnabled]);
+    return filterAuthorizedData(feedbacks, currentUser, currentRole, users, tasks);
+  }, [feedbacks, currentUser, currentRole, candidateSagaEnabled, users, tasks]);
 
   const scopedEvents = useMemo(() => {
-    return filterAuthorizedData(events, currentUser, currentRole);
-  }, [events, currentUser, currentRole]);
+    return filterAuthorizedData(events, currentUser, currentRole, users, tasks);
+  }, [events, currentUser, currentRole, users, tasks]);
 
   const scopedNotifications = useMemo(() => {
-    return filterAuthorizedData(notifications, currentUser, currentRole);
-  }, [notifications, currentUser, currentRole]);
+    return filterAuthorizedData(notifications, currentUser, currentRole, users, tasks);
+  }, [notifications, currentUser, currentRole, users, tasks]);
+
+  const scopedSlaTickets = useMemo(() => {
+    if (!slaTickets || slaTickets.length === 0) return [];
+    const enriched = slaTickets.map(ticket => {
+      const linkedTaskId = ticket.taskId || (ticket.interviewId && String(ticket.interviewId).startsWith('fb-task-') ? String(ticket.interviewId).replace('fb-task-', '') : null);
+      const fb = (feedbacks || []).find(f => f.id === ticket.interviewId || (linkedTaskId && String(f.taskId) === String(linkedTaskId)));
+      const t = linkedTaskId ? (tasks || []).find(task => String(task.id) === String(linkedTaskId)) : null;
+      return {
+        ...ticket,
+        taskId: linkedTaskId || fb?.taskId,
+        teamId: ticket.teamId || t?.teamId || fb?.teamId,
+        teamName: ticket.teamName || t?.teamName || fb?.teamName,
+        teamLeadId: ticket.teamLeadId || t?.teamLeadId || fb?.teamLeadId,
+        assignedSrId: ticket.assignedSrId || t?.assignedSrId || fb?.assignedSrId || fb?.pocId,
+        pocId: ticket.pocId || t?.pocId || fb?.pocId,
+        assignedSrName: ticket.assignedSrName || t?.assignedSrName || fb?.assignedSrName,
+        recruiterName: ticket.recruiterName || t?.recruiterName || fb?.recruiterName,
+        isExternal: ticket.isExternal ?? t?.isExternal ?? fb?.isExternal,
+        taskSource: ticket.taskSource || t?.taskSource || fb?.taskSource,
+      };
+    });
+    return filterAuthorizedData(enriched, currentUser, currentRole, users, tasks);
+  }, [slaTickets, feedbacks, tasks, users, currentUser, currentRole]);
+
+  const canAccessUnscopedRaw = currentRole === 'management' || currentRole === 'upper_management' || currentRole === 'tsm';
 
   const value = {
     currentRole,
@@ -2060,11 +2166,11 @@ export const AppProvider = ({ children }) => {
     deleteUser,
     setUsers,
     tasks: scopedTasks,
-    rawTasks: tasks,
+    rawTasks: canAccessUnscopedRaw ? tasks : scopedTasks,
     interviews: scopedInterviews,
     visibleInterviews: scopedInterviews,
     feedbacks: scopedFeedbacks,
-    rawFeedbacks: feedbacks,
+    rawFeedbacks: !candidateSagaEnabled ? [] : (canAccessUnscopedRaw ? feedbacks : scopedFeedbacks),
     theme,
     toggleTheme,
     userAvatar,
@@ -2096,7 +2202,7 @@ export const AppProvider = ({ children }) => {
     markNotificationRead,
     markAllRead,
     setEvents,
-    slaTickets,
+    slaTickets: scopedSlaTickets,
     addSlaTicket,
     updateSlaTicket,
     updateInterviewOutcome,

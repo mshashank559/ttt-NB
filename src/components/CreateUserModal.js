@@ -82,13 +82,15 @@ export default function CreateUserModal({ open, onOpenChange }) {
     const fromUsers = (users || []).filter(u => u.role === 'marketing_tl');
     const combined = [...defaults];
     fromUsers.forEach(u => {
-      if (!combined.some(c => c.id === u.id)) {
-        combined.push({
-          id: u.id,
-          name: u.name,
-          teamId: u.teamId || (u.name.toLowerCase().includes('shivam') ? 'team-shivam' : 'team-mukesh'),
-          teamName: u.teamName || (u.name.toLowerCase().includes('shivam') ? 'Team Shivam' : 'Team Mukesh'),
-        });
+      const isShivam = (u.name || '').toLowerCase().includes('shivam') || (u.email || '').toLowerCase().includes('shivam');
+      const isMukesh = (u.name || '').toLowerCase().includes('mukesh') || (u.email || '').toLowerCase().includes('mukesh');
+      const resolvedTeamId = isShivam ? 'team-shivam' : (isMukesh ? 'team-mukesh' : (u.teamId || `team-${u.id}`));
+      const resolvedTeamName = isShivam ? 'Team Shivam' : (isMukesh ? 'Team Mukesh' : (u.teamName || `Team ${(u.name || '').split(' ')[0]}`));
+      const existingIdx = combined.findIndex(c => c.id === u.id || c.teamId === resolvedTeamId || c.name.toLowerCase() === (u.name || '').toLowerCase());
+      if (existingIdx >= 0) {
+        combined[existingIdx] = { id: u.id, name: u.name, teamId: resolvedTeamId, teamName: resolvedTeamName };
+      } else {
+        combined.push({ id: u.id, name: u.name, teamId: resolvedTeamId, teamName: resolvedTeamName });
       }
     });
     return combined;
@@ -154,16 +156,26 @@ export default function CreateUserModal({ open, onOpenChange }) {
     const autoAssignedId = getNextTttNbId(users);
     const selectedManager = marketingManagers.find(m => m.id === marketingManagerId) || marketingManagers[0];
     const selectedTl = marketingTls.find(tl => tl.id === marketingTlId) || marketingTls[0];
+    const lowerName = name.trim().toLowerCase();
+    const lowerEmail = email.trim().toLowerCase();
+    const tlTeamId = lowerName.includes('shivam') || lowerEmail.includes('shivam')
+      ? 'team-shivam'
+      : (lowerName.includes('mukesh') || lowerEmail.includes('mukesh')
+          ? 'team-mukesh'
+          : `team-u-${Date.now()}`);
+    const tlTeamName = tlTeamId === 'team-shivam'
+      ? 'Team Shivam'
+      : (tlTeamId === 'team-mukesh' ? 'Team Mukesh' : `Team ${name.trim().split(/\s+/)[0]}`);
 
     const newUser = {
       id: `u-${Date.now()}`,
       name: name.trim(),
-      email: email.trim().toLowerCase(),
+      email: lowerEmail,
       password: password.trim() || 'NetBounce@2026',
       role,
       dept: (role === 'marketing_sr' || role === 'marketing_tl') ? 'Marketing' : dept,
-      teamId: role === 'marketing_sr' ? selectedTl.teamId : (role === 'marketing_tl' ? (marketingTlId === 'u-1791911058812' ? 'team-mukesh' : 'team-shivam') : undefined),
-      teamName: role === 'marketing_sr' ? selectedTl.teamName : (role === 'marketing_tl' ? (marketingTlId === 'u-1791911058812' ? 'Team Mukesh' : 'Team Shivam') : undefined),
+      teamId: role === 'marketing_sr' ? selectedTl.teamId : (role === 'marketing_tl' ? tlTeamId : undefined),
+      teamName: role === 'marketing_sr' ? selectedTl.teamName : (role === 'marketing_tl' ? tlTeamName : undefined),
       teamLeadId: role === 'marketing_sr' ? selectedTl.id : undefined,
       marketingManagerId: role === 'marketing_sr' ? selectedManager.id : undefined,
       marketingManagerName: role === 'marketing_sr' ? selectedManager.name : undefined,

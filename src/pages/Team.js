@@ -5,17 +5,32 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle } from '../components/ui/s
 import { Input } from '../components/ui/input';
 import { Search } from 'lucide-react';
 
+import { resolveMarketingTeamId, roleIsMarketing } from '../data/mockData';
+
 const statusDot = (idx) => ['bg-emerald-400','bg-amber-400','bg-slate-500'][idx % 3];
 const statusLabel = (idx) => ['Active','Away','Offline'][idx % 3];
 
 export default function Team() {
-  const { users, tasks } = useApp();
+  const { users, tasks, currentRole, currentUser } = useApp();
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(null);
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
 
-  const list = useMemo(() => users.filter(u => u.role !== 'upper_management' && u.name.toLowerCase().includes(query.toLowerCase())), [users, query]);
+  const list = useMemo(() => {
+    const myTeam = resolveMarketingTeamId(currentUser);
+    return (users || []).filter(u => {
+      if (u.role === 'upper_management') return false;
+      if (roleIsMarketing(currentRole) && myTeam) {
+        if (u.role === 'marketing_tl' || u.role === 'marketing_sr') {
+          if (resolveMarketingTeamId(u) !== myTeam) return false;
+        }
+        if (u.role === 'external_user') return false;
+      }
+      if (currentRole === 'external_user' && u.id !== currentUser?.id) return false;
+      return (u.name || '').toLowerCase().includes(query.toLowerCase());
+    });
+  }, [users, query, currentRole, currentUser]);
 
   const handleQueryChange = (e) => {
     setQuery(e.target.value);

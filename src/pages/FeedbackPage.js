@@ -10,7 +10,7 @@ import {
 import { toast } from 'sonner';
 import { useApp } from '../context/AppContext';
 import { PageHeader, SectionCard, StatusBadge, Pagination } from '../components/common';
-import { calculateOverallRating, TECH_SUPPORT_TEAM, ROLES, roleIsMarketing, TSE_IDS, TSM_IDS, getTseId, getTseRealName, isExternalRecord } from '../data/mockData';
+import { calculateOverallRating, TECH_SUPPORT_TEAM, ROLES, roleIsMarketing, TSE_IDS, TSM_IDS, getTseId, getTseRealName, isExternalRecord, getRecordTeamId, resolveMarketingTeamName } from '../data/mockData';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '../components/ui/dialog';
 import { Textarea } from '../components/ui/textarea';
 
@@ -197,7 +197,8 @@ export default function FeedbackPage() {
     const officialTseId = matchingTse?.id || assignedUser?.empId || assignedUser?.tttNbId || (assignedUserId && (TSE_IDS[assignedUserId] || TSM_IDS[assignedUserId])) || TSE_IDS[tseCodeName] || TSM_IDS[tseCodeName] || row.techSupportId || '';
     const jobRole = linkedTask?.position || row.jobRole || 'Software Engineer';
     const recruiter = row.recruiterName || linkedTask?.assignedSrName || 'Senior Recruiter';
-    const team = row.teamName || linkedTask?.teamName || 'Team Mukesh';
+    const resolvedTeamId = getRecordTeamId(row, users, tasks) || getRecordTeamId(linkedTask, users, tasks);
+    const team = row.teamName || linkedTask?.teamName || resolveMarketingTeamName(resolvedTeamId) || '';
 
     const link = buildCandidateLink({
       ...row,
@@ -293,6 +294,8 @@ export default function FeedbackPage() {
 
       const taskDate = t.date || (t.interviewDateTime ? t.interviewDateTime.slice(0, 10) : (fb?.date || new Date().toISOString().slice(0, 10)));
 
+      const resolvedTeamId = t.teamId || fb?.teamId || getRecordTeamId(t, users, tasks) || '';
+      const resolvedTeamName = t.teamName || fb?.teamName || resolveMarketingTeamName(resolvedTeamId) || '';
       return {
         id: fb?.id || `fb-task-${t.id}`,
         taskId: t.id,
@@ -306,9 +309,9 @@ export default function FeedbackPage() {
         candidateEmail: t.candidateEmail || fb?.candidateEmail || '',
         recruiterName: t.assignedSrName || t.recruiterName || fb?.recruiterName || 'Senior Recruiter',
         pocId: t.assignedSrId || t.pocId || fb?.pocId || '',
-        teamId: t.teamId || fb?.teamId || 'team-mukesh',
+        teamId: resolvedTeamId,
         teamLeadId: t.teamLeadId || fb?.teamLeadId || '',
-        teamName: t.teamName || fb?.teamName || 'Team Mukesh',
+        teamName: resolvedTeamName,
         jobRole: t.position || fb?.jobRole || 'Software Engineer',
         company: t.companyName || t.company || fb?.company || '',
         round: t.taskType || fb?.round || 'Interview',
@@ -719,8 +722,8 @@ export default function FeedbackPage() {
             <option value="not_rated">Not Rated</option>
           </select>
 
-          {/* Workflow filter dropdown (Internal roles only: TM, management, etc.) */}
-          {currentRole !== 'external_user' && (
+          {/* Workflow filter dropdown (Internal Admin/TM roles only: never Marketing TL/SR or external_user) */}
+          {currentRole !== 'external_user' && !roleIsMarketing(currentRole) && (
             <select
               value={workflowFilter}
               onChange={(e) => setWorkflowFilter(e.target.value)}
@@ -862,9 +865,11 @@ export default function FeedbackPage() {
                               <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-purple-50 text-purple-700 border border-purple-200">
                                 Recruiter: {row.recruiterName || 'Aditi Sharma'}
                               </span>
-                              <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-blue-50 text-blue-700 border border-blue-200">
-                                {row.teamName || 'Team Mukesh'}
-                              </span>
+                              {row.teamName && (
+                                <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-blue-50 text-blue-700 border border-blue-200">
+                                  {row.teamName}
+                                </span>
+                              )}
                             </>
                           )}
                         </div>
@@ -1567,7 +1572,7 @@ export default function FeedbackPage() {
                   <div className="bg-white p-2.5 rounded-lg border border-slate-200">
                     <span className="text-[10px] text-slate-400 block font-medium">NetBounce Recruiter</span>
                     <span className="font-bold text-purple-700">{activeLinkModal.record.recruiterName || 'Aditi Sharma'}</span>
-                    <span className="text-[10px] text-slate-500 block">{activeLinkModal.record.teamName || 'Team Mukesh'}</span>
+                    <span className="text-[10px] text-slate-500 block">{activeLinkModal.record.teamName || '—'}</span>
                   </div>
                   <div className="bg-white p-2.5 rounded-lg border border-slate-200">
                     <span className="text-[10px] text-slate-400 block font-medium">Assigned TE</span>

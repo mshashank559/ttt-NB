@@ -7,7 +7,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { PageHeader, SectionCard, StatusBadge } from '../components/common';
-import { formatDisplayTaskType, formatInterviewText } from '../data/mockData';
+import { formatDisplayTaskType, formatInterviewText, resolveMarketingTeamId, resolveMarketingTeamName, doesRecordBelongToTeam, roleIsMarketing } from '../data/mockData';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '../components/ui/dialog';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui/select';
 
@@ -71,20 +71,15 @@ export default function CalendarPage() {
   const [selectedDateKey, setSelectedDateKey] = useState(null);
   const [modalFilter, setModalFilter] = useState('all'); // 'all' | 'interviews' | 'tasks'
 
-  // Dynamic Teams mapped from users DB
+  // Dynamic Teams mapped from users DB (Marketing TL/SR are strictly locked to their own team)
+  const isMarketingRole = roleIsMarketing(currentRole);
   const dynamicTeams = useMemo(() => {
     const list = [{ id: 'all', label: 'All Teams' }];
     const tls = (users || []).filter(u => u.role === 'marketing_tl');
     tls.forEach(tl => {
-      const tId = tl.teamId || tl.team || (
-        (tl.name || '').toLowerCase().includes('mukesh') ? 'team-mukesh' :
-        (tl.name || '').toLowerCase().includes('shivam') ? 'team-shivam' : `team-${tl.id}`
-      );
-      const teamDisplayName = tl.teamName || (
-        (tl.name || '').toLowerCase().includes('mukesh') ? 'Team Mukesh' :
-        (tl.name || '').toLowerCase().includes('shivam') ? 'Team Shivam' : `Team ${tl.name.split(' ')[0]}`
-      );
-      if (!list.some(item => item.id === tId)) {
+      const tId = resolveMarketingTeamId(tl);
+      const teamDisplayName = resolveMarketingTeamName(tId, tl) || tl.teamName || `Team ${(tl.name || '').split(' ')[0]}`;
+      if (tId && !list.some(item => item.id === tId)) {
         list.push({
           id: tId,
           label: `${teamDisplayName} (${tl.name})`,
@@ -107,85 +102,9 @@ export default function CalendarPage() {
     return dynamicTeams.find(t => t.id === teamFilter) || dynamicTeams[0];
   }, [dynamicTeams, teamFilter]);
 
-  const selectedTeamSrs = useMemo(() => {
-    if (teamFilter === 'all') return (users || []).filter(u => u.role === 'marketing_sr' && u.status !== 'Inactive');
-    return (users || []).filter(u =>
-      u.role === 'marketing_sr' &&
-      u.status !== 'Inactive' && (
-        u.teamId === teamFilter ||
-        u.team === teamFilter ||
-        (teamFilter === 'team-mukesh' && ((u.teamName || '').toLowerCase().includes('mukesh') || u.teamLeadId === 'u-1791911058812')) ||
-        (teamFilter === 'team-shivam' && ((u.teamName || '').toLowerCase().includes('shivam') || u.teamLeadId === 'u-1791911115518'))
-      )
-    );
-  }, [users, teamFilter]);
-
-  const teamMemberIds = useMemo(() => {
-    if (teamFilter === 'all') return null;
-    const ids = new Set();
-    if (selectedTeamMeta.tlId) ids.add(selectedTeamMeta.tlId);
-    if (teamFilter === 'team-mukesh') ids.add('u-1791911058812');
-    if (teamFilter === 'team-shivam') ids.add('u-1791911115518');
-    selectedTeamSrs.forEach(sr => ids.add(sr.id));
-    return ids;
-  }, [teamFilter, selectedTeamMeta, selectedTeamSrs]);
-
-  const teamMemberNames = useMemo(() => {
-    if (teamFilter === 'all') return null;
-    const names = new Set();
-    if (selectedTeamMeta.leadName) names.add(selectedTeamMeta.leadName.toLowerCase());
-    selectedTeamSrs.forEach(sr => { if (sr.name) names.add(sr.name.toLowerCase()); });
-    return names;
-  }, [teamFilter, selectedTeamMeta, selectedTeamSrs]);
-
   const isTaskMatchingTeam = (t) => {
-    if (teamFilter === 'all') return true;
-
-    // Strict candidate team mapping
-    const cName = (t.candidateName || '').toLowerCase();
-    if (teamFilter === 'team-shivam') {
-      if (cName.includes('samanvi') || cName.includes('mayuri')) return true;
-    }
-    if (teamFilter === 'team-mukesh') {
-      if (cName.includes('samanvi') || cName.includes('mayuri')) return false;
-    }
-
-    const tTeam = (t.teamId || t.team || t.marketingTeam || '').toLowerCase();
-    const tName = (t.teamName || '').toLowerCase();
-    const tLead = t.teamLeadId || '';
-
-    if (teamFilter === 'team-mukesh') {
-      if (tTeam === 'team-mukesh' || tName.includes('mukesh') || tLead === 'u-1791911058812') return true;
-    } else if (teamFilter === 'team-shivam') {
-      if (tTeam === 'team-shivam' || tName.includes('shivam') || tLead === 'u-1791911115518') return true;
-    } else if (tTeam === teamFilter.toLowerCase() || tName.includes(teamFilter.toLowerCase())) {
-      return true;
-    }
-
-    if (teamMemberIds) {
-      if (t.createdById && teamMemberIds.has(t.createdById)) return true;
-      if (t.creatorId && teamMemberIds.has(t.creatorId)) return true;
-      if (t.assignedSrId && teamMemberIds.has(t.assignedSrId)) return true;
-      if (t.recruiterId && teamMemberIds.has(t.recruiterId)) return true;
-    }
-
-    if (t.createdByName && teamMemberNames?.has(t.createdByName.toLowerCase())) return true;
-    if (t.assignedSrName && teamMemberNames?.has(t.assignedSrName.toLowerCase())) return true;
-    if (t.recruiterName && teamMemberNames?.has(t.recruiterName.toLowerCase())) return true;
-
-    if (t.assignedSrId) {
-      const srUser = (users || []).find(u => u.id === t.assignedSrId);
-      if (srUser) {
-        if (teamFilter === 'team-mukesh' && (srUser.teamId === 'team-mukesh' || srUser.team === 'team-mukesh' || (srUser.teamName || '').toLowerCase().includes('mukesh') || srUser.teamLeadId === 'u-1791911058812')) {
-          return true;
-        }
-        if (teamFilter === 'team-shivam' && (srUser.teamId === 'team-shivam' || srUser.team === 'team-shivam' || (srUser.teamName || '').toLowerCase().includes('shivam') || srUser.teamLeadId === 'u-1791911115518')) {
-          return true;
-        }
-      }
-    }
-
-    return false;
+    if (isMarketingRole || teamFilter === 'all') return true;
+    return doesRecordBelongToTeam(t, teamFilter, users, tasks);
   };
 
   // Combine and unify all activities using TASKS as the Single Source of Truth
@@ -306,7 +225,7 @@ export default function CalendarPage() {
     });
 
     return list;
-  }, [tasks, feedbacks, events, interviews, teamFilter, teamMemberIds, teamMemberNames, users, mirageActive]);
+  }, [tasks, feedbacks, events, interviews, teamFilter, users, mirageActive, isMarketingRole]);
 
   // Group events by date key (YYYY-MM-DD)
   const eventByDate = useMemo(() => {
@@ -366,8 +285,8 @@ export default function CalendarPage() {
         subtitle={mirageActive ? "Tasks, candidate mock interviews, sessions, and client assessments in one unified view." : "Tasks, candidate interviews, sessions, and client assessments in one unified view."} 
         actions={
           <div className="flex items-center gap-2 flex-wrap">
-            {/* Marketing TL / Team Filter for Upper Management, Management, TM, and other roles */}
-            {currentRole !== 'tse' && (
+            {/* Marketing TL / Team Filter - Hidden for TE, External User, and Marketing TL/SR (team-isolated) */}
+            {currentRole !== 'tse' && currentRole !== 'external_user' && !isMarketingRole && (
               <Select value={teamFilter} onValueChange={setTeamFilter}>
                 <SelectTrigger data-testid="cal-filter-team" className="w-56 bg-white border-slate-300 text-slate-900 h-9 font-semibold text-xs shadow-xs">
                   <SelectValue placeholder="All Teams" />

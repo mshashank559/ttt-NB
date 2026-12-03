@@ -10,7 +10,7 @@ import { toast } from 'sonner';
 import { ResponsiveContainer, AreaChart, Area, XAxis, YAxis, Tooltip as RTooltip, CartesianGrid, BarChart, Bar, PieChart, Pie, Cell, LineChart, Line } from 'recharts';
 import { useApp } from '../context/AppContext';
 import { KpiCard, PageHeader, StatusBadge, TaskTypeBadge, SectionCard, EmptyState, ArcGaugeCard, NeumorphicMetricCard, CircularProgressRing } from '../components/common';
-import { ROLES, USERS, TECH_SUPPORT_TEAM, getInterviewTimingMeta, getSmartTseRecommendations, roleIsMarketing, getTseRealName, getTseCodeName, getTseId, sortTasksByInterviewPriority, isExternalRecord, formatDisplayTaskType, formatDisplayTaskTitle, formatInterviewText } from '../data/mockData';
+import { ROLES, USERS, TECH_SUPPORT_TEAM, getInterviewTimingMeta, getSmartTseRecommendations, roleIsMarketing, getTseRealName, getTseCodeName, getTseId, sortTasksByInterviewPriority, isExternalRecord, formatDisplayTaskType, formatDisplayTaskTitle, formatInterviewText, resolveMarketingTeamId, resolveMarketingTeamName, doesRecordBelongToTeam } from '../data/mockData';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '../components/ui/dialog';
 import { Input } from '../components/ui/input';
 import { Textarea } from '../components/ui/textarea';
@@ -1443,39 +1443,19 @@ export default function Dashboard() {
 
   // ---------- MARKETING TL ----------
   if (currentRole === 'marketing_tl') {
-    const tlTeam = currentUser?.teamId || currentUser?.team || (
-      currentUser?.id === 'u-1791911058812' || (currentUser?.name || '').toLowerCase().includes('mukesh') ? 'team-mukesh' :
-      currentUser?.id === 'u-1791911115518' || (currentUser?.name || '').toLowerCase().includes('shivam') ? 'team-shivam' : ''
-    );
-    const teamLabel = tlTeam === 'team-mukesh' ? 'Team Mukesh' : tlTeam === 'team-shivam' ? 'Team Shivam' : (currentUser?.teamName || 'Marketing Operations');
+    const tlTeam = resolveMarketingTeamId(currentUser);
+    const teamLabel = resolveMarketingTeamName(tlTeam, currentUser) || 'Marketing Operations';
 
-    const sourceTasks = (rawTasks && rawTasks.length > 0) ? rawTasks : (tasks || []);
-    let teamTasks = sourceTasks.filter(t => {
-      if (!tlTeam) return true;
-      const tTeam = (t.teamId || t.team || t.marketingTeam || '').toLowerCase();
-      const tName = (t.teamName || '').toLowerCase();
-      const tLead = t.teamLeadId || '';
-      if (tlTeam === 'team-mukesh') {
-        return tTeam === 'team-mukesh' || tName.includes('mukesh') || tLead === 'u-1791911058812';
-      }
-      if (tlTeam === 'team-shivam') {
-        return tTeam === 'team-shivam' || tName.includes('shivam') || tLead === 'u-1791911115518';
-      }
-      return tTeam === tlTeam.toLowerCase() || tName.includes(tlTeam.toLowerCase());
-    });
-
+    const sourceTasks = tasks || [];
+    const teamTasks = sourceTasks.filter(t => doesRecordBelongToTeam(t, tlTeam, users, sourceTasks));
 
     const tasksAwaitingSr = teamTasks.filter(t => !t.assignedSrId && !t.assignedSrName);
     const activeTasks = teamTasks.filter(t => Boolean(t.assignedSrId || t.assignedSrName));
 
     const eligibleSrs = (users || []).filter(u =>
-      u.role === 'marketing_sr' && (
-        !tlTeam ||
-        u.teamId === tlTeam ||
-        u.team === tlTeam ||
-        (tlTeam === 'team-mukesh' && ((u.teamName || '').includes('Mukesh') || u.teamLeadId === 'u-1791911058812')) ||
-        (tlTeam === 'team-shivam' && ((u.teamName || '').includes('Shivam') || u.teamLeadId === 'u-1791911115518'))
-      )
+      u.role === 'marketing_sr' &&
+      tlTeam &&
+      resolveMarketingTeamId(u) === tlTeam
     );
 
     const handleAssignSr = (task) => {
@@ -1494,22 +1474,8 @@ export default function Dashboard() {
       });
     };
 
-    const sourceInterviews = (visibleInterviews && visibleInterviews.length > 0) ? visibleInterviews : (interviews || []);
-    let teamInterviews = sourceInterviews.filter(i => {
-      if (!tlTeam) return true;
-      const iTeam = (i.teamId || i.team || i.marketingTeam || '').toLowerCase();
-      const iName = (i.teamName || '').toLowerCase();
-      if (tlTeam === 'team-mukesh') {
-        return iTeam === 'team-mukesh' || iName.includes('mukesh') || teamTasks.some(t => t.id === i.id || t.id === i.taskId);
-      }
-      if (tlTeam === 'team-shivam') {
-        return iTeam === 'team-shivam' || iName.includes('shivam') || teamTasks.some(t => t.id === i.id || t.id === i.taskId);
-      }
-      return iTeam === tlTeam.toLowerCase() || iName.includes(tlTeam.toLowerCase()) || teamTasks.some(t => t.id === i.id || t.id === i.taskId);
-    });
-    if (teamInterviews.length === 0 && visibleInterviews && visibleInterviews.length > 0) {
-      teamInterviews = visibleInterviews;
-    }
+    const sourceInterviews = (visibleInterviews && visibleInterviews.length > 0) ? visibleInterviews : [];
+    const teamInterviews = sourceInterviews.filter(i => doesRecordBelongToTeam(i, tlTeam, users, sourceTasks));
 
     const teamSelected = teamInterviews.filter(i =>
       i.interviewOutcome === 'Selected' || i.interviewOutcome === 'Cleared' || i.status === 'Cleared' || i.status === 'Selected'
@@ -1741,44 +1707,9 @@ export default function Dashboard() {
 
   // ---------- MARKETING SR ----------
   if (currentRole === 'marketing_sr') {
-    const srUserId = currentUser?.id;
-    const srName = (currentUser?.name || '').toLowerCase();
-    const srTeamId = currentUser?.teamId || currentUser?.team || (
-      (currentUser?.teamName || '').toLowerCase().includes('mukesh') ? 'team-mukesh' :
-      (currentUser?.teamName || '').toLowerCase().includes('shivam') ? 'team-shivam' : ''
-    );
-    const teamLabel = srTeamId === 'team-mukesh' ? 'Team Mukesh' : srTeamId === 'team-shivam' ? 'Team Shivam' : (currentUser?.teamName || 'Marketing Operations');
-
-    const sourceTasks = (rawTasks && rawTasks.length > 0) ? rawTasks : (tasks || []);
-    const mySrTasks = sourceTasks.filter(t => {
-      const isDirectlyAssigned = Boolean(
-        (t.assignedSrId && t.assignedSrId === srUserId) ||
-        (t.pocId && t.pocId === srUserId) ||
-        (t.createdById && t.createdById === srUserId) ||
-        (srName && (
-          (t.assignedSrName && t.assignedSrName.toLowerCase() === srName) ||
-          (t.recruiterName && t.recruiterName.toLowerCase() === srName)
-        ))
-      );
-      if (isDirectlyAssigned) return true;
-
-      const tTeam = (t.teamId || t.team || t.marketingTeam || '').toLowerCase();
-      const tTeamName = (t.teamName || '').toLowerCase();
-      const belongsToMyTeam = srTeamId && (
-        tTeam === srTeamId.toLowerCase() ||
-        (srTeamId === 'team-mukesh' && (tTeamName.includes('mukesh') || t.teamLeadId === 'u-1791911058812')) ||
-        (srTeamId === 'team-shivam' && (tTeamName.includes('shivam') || t.teamLeadId === 'u-1791911115518'))
-      );
-
-      const hasSpecificOtherSr = Boolean(
-        (t.assignedSrId && t.assignedSrId !== srUserId) ||
-        (t.assignedSrName && srName && t.assignedSrName.toLowerCase() !== srName && !t.assignedSrName.toLowerCase().startsWith('team '))
-      );
-
-      return belongsToMyTeam && !hasSpecificOtherSr;
-    });
-
-    const finalSrTasks = mySrTasks;
+    const srTeamId = resolveMarketingTeamId(currentUser);
+    const teamLabel = resolveMarketingTeamName(srTeamId, currentUser) || 'Marketing Operations';
+    const finalSrTasks = (tasks || []).filter(t => !srTeamId || doesRecordBelongToTeam(t, srTeamId, users, tasks));
 
     const feedbackReadyTasks = finalSrTasks.filter(t =>
       t.status === 'Done' || t.status === 'Completed' || t.status === 'Cleared' || t.status === 'Interview Completed' || t.status === 'Interview Completed - Feedback Pending' || t.status === 'Interview Completed - Feedback Received'

@@ -587,6 +587,22 @@ async function seedDatabaseIfEmpty() {
       { candidateName: { $regex: /(samanvi arcot|mayuri kate)/i } },
       { $set: { teamId: 'team-shivam', teamName: 'Team Shivam', teamLeadId: 'u-1791911115518' } }
     );
+
+    // Ensure Marketing TLs (Shivam Barot & Mukesh Chaudhary) always carry their authoritative teamId/teamName
+    await User.updateMany(
+      { role: 'marketing_tl', $or: [{ name: { $regex: /shivam/i } }, { email: { $regex: /shivam/i } }, { id: { $in: ['u-1791911115518', 'u-1796073475398'] } }] },
+      { $set: { teamId: 'team-shivam', teamName: 'Team Shivam' } }
+    );
+    await User.updateMany(
+      { role: 'marketing_tl', $or: [{ name: { $regex: /mukesh/i } }, { email: { $regex: /mukesh/i } }, { id: 'u-1791911058812' }] },
+      { $set: { teamId: 'team-mukesh', teamName: 'Team Mukesh' } }
+    );
+
+    // Ensure External records never carry internal Marketing TL teamLeadId/teamId
+    await Feedback.updateMany(
+      { isExternal: true },
+      { $set: { teamId: 'external', teamName: 'External', teamLeadId: 'u-manpatel-01' } }
+    );
   } catch (err) {
     console.error('⚠️ Seeding error:', err.message);
   }
@@ -701,20 +717,67 @@ app.post('/api/auth/login', async (req, res) => {
   }
 });
 
+// Helper: Resolve authoritative requester user & canonical marketing teamId
+async function resolveRequesterContext(req, bodyOverride = null) {
+  const role = (bodyOverride?.currentRole || req.query?.role || req.query?.requesterRole || req.headers?.['x-user-role'] || '').trim();
+  const userId = String(bodyOverride?.currentUser?.id || bodyOverride?.currentUser?._id || req.query?.userId || req.headers?.['x-user-id'] || '').trim();
+  const bodyUser = bodyOverride?.currentUser || null;
+
+  const { resolveMarketingTeamId } = await getMockData();
+
+  let dbUser = null;
+  if (userId) {
+    const cleanLower = userId.toLowerCase();
+    dbUser = await User.findOne({
+      $or: [
+        { id: userId },
+        { empId: userId },
+        { tttNbId: userId },
+        { email: cleanLower },
+        ...(mongoose.Types.ObjectId.isValid(userId) ? [{ _id: userId }] : []),
+      ]
+    }).lean();
+  }
+
+  const effectiveUser = dbUser
+    ? { ...bodyUser, ...dbUser, id: dbUser.id || String(dbUser._id) }
+    : (bodyUser || (userId ? {
+        id: userId,
+        role,
+        teamId: req.query?.teamId || req.headers?.['x-user-team-id'] || '',
+        teamName: req.query?.teamName || '',
+      } : null));
+
+  const effectiveTeamId = resolveMarketingTeamId(effectiveUser);
+  return { role, userId, effectiveUser, effectiveTeamId };
+}
+
 // ----------------- USERS ENDPOINTS -----------------
 app.get('/api/users', async (req, res) => {
   try {
-    const requesterRole = req.query.role || req.query.requesterRole || req.headers['x-user-role'];
+    const { role: requesterRole, effectiveTeamId } = await resolveRequesterContext(req);
     let query = {};
     // TSM can ONLY view TSE and TSM users
     if (requesterRole === 'tsm') {
       query = { role: { $in: ['tse', 'tsm'] } };
     }
     const users = await User.find(query).sort({ createdAt: -1 }).lean();
-    const normalized = users.map(u => ({
+    let normalized = users.map(u => ({
       ...u,
       id: u.id || String(u._id),
     }));
+
+    // Strict Marketing team isolation on user roster when requesterRole is marketing_tl / marketing_sr
+    if ((requesterRole === 'marketing_tl' || requesterRole === 'marketing_sr') && effectiveTeamId) {
+      const { resolveMarketingTeamId } = await getMockData();
+      normalized = normalized.filter(u => {
+        if (u.role === 'marketing_tl' || u.role === 'marketing_sr') {
+          return resolveMarketingTeamId(u) === effectiveTeamId;
+        }
+        return true;
+      });
+    }
+
     res.json(normalized);
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -946,21 +1009,24 @@ app.get('/api/tasks', async (req, res) => {
       return res.json(_tasksCache.data);
     }
 
+    const { sortTasksByInterviewPriority, TSE_CODE_NAMES, TSM_CODE_NAMES, doesRecordBelongToTeam, isExternalRecord } = await getMockData();
+    const { effectiveUser, effectiveTeamId } = await resolveRequesterContext(req);
+    const allUsers = (role === 'marketing_tl' || role === 'marketing_sr' || role === 'recruiter')
+      ? await User.find({}, 'id _id empId tttNbId name email role teamId teamName teamLeadId').lean()
+      : [];
+
     let filter = {};
 
     if (role === 'tse' && userId) {
       filter = { $or: [{ assigneeId: userId }, { techPerson: { $regex: new RegExp(userId, 'i') } }] };
-    } else if (role === 'recruiter' && userId) {
-      filter = { $or: [{ pocId: userId }, { recruiterName: { $regex: new RegExp(userId, 'i') } }, { assignedSrId: userId }] };
     } else if (role === 'marketing_tl') {
-      const isShivam = userId === 'u-1791911115518' || (req.query.teamName && req.query.teamName.includes('Shivam'));
-      const defaultTeam = isShivam ? 'team-shivam' : 'team-mukesh';
-      filter = { $or: [{ teamLeadId: userId }, { teamId: teamId || defaultTeam }] };
+      // Strictly exclude external tasks; team scoping is enforced below via doesRecordBelongToTeam
+      filter = { isExternal: { $ne: true } };
     } else if (role === 'marketing_sr' || role === 'recruiter') {
       if (userId) {
-        const srUser = await User.findOne({
+        const srUser = effectiveUser || await User.findOne({
           $or: [{ id: userId }, { empId: userId }, { tttNbId: userId }, { name: userId }]
-        });
+        }).lean();
         const userIds = [userId];
         if (srUser) {
           if (srUser.id) userIds.push(srUser.id);
@@ -981,6 +1047,7 @@ app.get('/api/tasks', async (req, res) => {
         const nameRegex = new RegExp(namePatterns.map(p => p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'), 'i');
 
         filter = {
+          isExternal: { $ne: true },
           $or: [
             { assignedSrId: { $in: userIds } },
             { pocId: { $in: userIds } },
@@ -1008,7 +1075,14 @@ app.get('/api/tasks', async (req, res) => {
 
     let tasks = await Task.find(filter).sort({ createdAt: -1 }).lean();
 
-    const { sortTasksByInterviewPriority, TSE_CODE_NAMES, TSM_CODE_NAMES } = await getMockData();
+    // Strict Team Isolation Enforcement for Marketing TL / SR / External
+    if (role === 'marketing_tl') {
+      tasks = effectiveTeamId
+        ? tasks.filter(t => doesRecordBelongToTeam(t, effectiveTeamId, allUsers))
+        : [];
+    } else if ((role === 'marketing_sr' || role === 'recruiter') && effectiveTeamId) {
+      tasks = tasks.filter(t => !isExternalRecord(t) && doesRecordBelongToTeam(t, effectiveTeamId, allUsers));
+    }
 
     // Server-side identity privacy: never expose TSE/TSM real names to Marketing roles
     if (role === 'marketing_tl' || role === 'marketing_sr') {
@@ -1540,15 +1614,21 @@ app.get('/api/feedbacks', async (req, res) => {
       return res.json(_feedbacksCache.data);
     }
 
+    const { TECH_SUPPORT_TEAM, TSE_IDS, TSM_IDS, getTseRealName, doesRecordBelongToTeam, isExternalRecord } = await getMockData();
+    const { effectiveUser, effectiveTeamId } = await resolveRequesterContext(req);
+    const allUsers = (role === 'marketing_tl' || role === 'marketing_sr' || role === 'recruiter')
+      ? await User.find({}, 'id _id empId tttNbId name email role teamId teamName teamLeadId').lean()
+      : [];
+
     let filter = {};
 
     if (role === 'tse' && userId) {
       filter = { $or: [{ techSupportId: userId }, { employeeName: { $regex: new RegExp(userId, 'i') } }] };
     } else if (role === 'marketing_sr' || role === 'recruiter') {
       if (userId) {
-        const srUser = await User.findOne({
+        const srUser = effectiveUser || await User.findOne({
           $or: [{ id: userId }, { empId: userId }, { tttNbId: userId }, { name: userId }]
-        });
+        }).lean();
         const userIds = [userId];
         if (srUser) {
           if (srUser.id) userIds.push(srUser.id);
@@ -1569,6 +1649,7 @@ app.get('/api/feedbacks', async (req, res) => {
         const nameRegex = new RegExp(namePatterns.map(p => p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'), 'i');
 
         filter = {
+          isExternal: { $ne: true },
           $or: [
             { pocId: { $in: userIds } },
             { assignedSrId: { $in: userIds } },
@@ -1580,9 +1661,8 @@ app.get('/api/feedbacks', async (req, res) => {
         filter = { _id: null };
       }
     } else if (role === 'marketing_tl') {
-      const isShivam = userId === 'u-1791911115518' || (req.query.teamName && req.query.teamName.includes('Shivam'));
-      const defaultTeam = isShivam ? 'team-shivam' : 'team-mukesh';
-      filter = { $or: [{ teamLeadId: userId }, { teamId: teamId || defaultTeam }] };
+      // Strictly exclude external feedbacks; enforce exact team isolation after linkedTask enrichment
+      filter = { isExternal: { $ne: true } };
     } else if (role === 'external_user') {
       filter = {
         isExternal: true,
@@ -1604,7 +1684,7 @@ app.get('/api/feedbacks', async (req, res) => {
     const relevantTasks = taskIds.length > 0
       ? await Task.find(
           { id: { $in: taskIds } },
-          'id teamId teamName teamLeadId recruiterName assignedSrId techPerson codeName assigneeId'
+          'id teamId teamName teamLeadId recruiterName assignedSrId assignedSrName pocId techPerson codeName assigneeId candidateName isExternal taskSource taskClassification createdById creatorName externalCreator externalCreatorId'
         ).lean()
       : [];
 
@@ -1612,8 +1692,6 @@ app.get('/api/feedbacks', async (req, res) => {
     relevantTasks.forEach(t => {
       if (t.id) taskMap.set(t.id, t);
     });
-
-    const { TECH_SUPPORT_TEAM, TSE_IDS, getTseRealName } = await getMockData();
 
     feedbacks = feedbacks.map(fb => {
       const obj = { ...fb };
@@ -1626,6 +1704,10 @@ app.get('/api/feedbacks', async (req, res) => {
         if (linkedTask.teamLeadId) obj.teamLeadId = linkedTask.teamLeadId;
         if (linkedTask.recruiterName) obj.recruiterName = linkedTask.recruiterName;
         if (linkedTask.assignedSrId) obj.pocId = linkedTask.assignedSrId;
+        if (linkedTask.assignedSrId) obj.assignedSrId = linkedTask.assignedSrId;
+        if (linkedTask.assignedSrName) obj.assignedSrName = linkedTask.assignedSrName;
+        if (linkedTask.isExternal) obj.isExternal = true;
+        if (linkedTask.taskSource) obj.taskSource = linkedTask.taskSource;
 
         const assignedName = linkedTask.techPerson || linkedTask.codeName;
         const matchingTse = TECH_SUPPORT_TEAM.find(t =>
@@ -1676,6 +1758,15 @@ app.get('/api/feedbacks', async (req, res) => {
 
       return obj;
     });
+
+    // Strict Team Isolation Enforcement after linkedTask enrichment
+    if (role === 'marketing_tl') {
+      feedbacks = effectiveTeamId
+        ? feedbacks.filter(fb => doesRecordBelongToTeam(fb, effectiveTeamId, allUsers, relevantTasks))
+        : [];
+    } else if ((role === 'marketing_sr' || role === 'recruiter') && effectiveTeamId) {
+      feedbacks = feedbacks.filter(fb => !isExternalRecord(fb) && doesRecordBelongToTeam(fb, effectiveTeamId, allUsers, relevantTasks));
+    }
 
     const sagaEnabled = await getCandidateSagaEnabled();
     if (!sagaEnabled) {
@@ -1949,9 +2040,10 @@ app.put('/api/feedbacks/:id/marketing', async (req, res) => {
 app.get('/api/sla-tickets', async (req, res) => {
   try {
     const now = new Date();
+    const { role, effectiveUser, effectiveTeamId } = await resolveRequesterContext(req);
     const tickets = await SlaTicket.find().sort({ createdAt: -1 }).lean();
     const seen = new Set();
-    const unique = [];
+    let unique = [];
     for (const t of tickets) {
       const obj = { ...t };
       const key = obj.interviewId || obj.candidateName?.toLowerCase().trim() || obj.id;
@@ -1962,6 +2054,40 @@ app.get('/api/sla-tickets', async (req, res) => {
         unique.push(obj);
       }
     }
+
+    if (role && !['management', 'upper_management', 'tsm'].includes(role)) {
+      const { filterAuthorizedData } = await getMockData();
+      const [allUsers, allTasks, allFeedbacks] = await Promise.all([
+        User.find({}, 'id _id empId tttNbId name email role teamId teamName teamLeadId').lean(),
+        Task.find({}, 'id teamId teamName teamLeadId assignedSrId pocId createdById assignedSrName recruiterName candidateName isExternal taskSource').lean(),
+        Feedback.find({}, 'id taskId teamId teamName teamLeadId pocId assignedSrId recruiterName assignedSrName candidateName isExternal taskSource').lean(),
+      ]);
+      const fbMap = new Map(allFeedbacks.map(f => [String(f.id), f]));
+      const enriched = unique.map(ticket => {
+        const fb = ticket.interviewId ? fbMap.get(String(ticket.interviewId)) : null;
+        return {
+          ...ticket,
+          taskId: ticket.taskId || fb?.taskId || (ticket.interviewId && String(ticket.interviewId).startsWith('fb-task-') ? String(ticket.interviewId).replace('fb-task-', '') : undefined),
+          teamId: ticket.teamId || fb?.teamId,
+          teamName: ticket.teamName || fb?.teamName,
+          teamLeadId: ticket.teamLeadId || fb?.teamLeadId,
+          assignedSrId: ticket.assignedSrId || fb?.assignedSrId || fb?.pocId,
+          pocId: ticket.pocId || fb?.pocId,
+          recruiterName: ticket.recruiterName || fb?.recruiterName,
+          assignedSrName: ticket.assignedSrName || fb?.assignedSrName,
+          isExternal: ticket.isExternal ?? fb?.isExternal,
+          taskSource: ticket.taskSource || fb?.taskSource,
+        };
+      });
+      unique = filterAuthorizedData(
+        enriched,
+        effectiveUser || { role, teamId: effectiveTeamId },
+        role,
+        allUsers,
+        allTasks
+      );
+    }
+
     res.json(unique);
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -2055,15 +2181,32 @@ app.put('/api/tasks/:id/outcome', async (req, res) => {
 // -------------------------------------------------------------
 app.post('/api/ai/ask', async (req, res) => {
   try {
-    const { query, conversationHistory = [] } = req.body;
+    const { query, conversationHistory = [], currentRole, currentUser } = req.body;
     if (!query) return res.status(400).json({ error: 'Query is required' });
 
+    const { role: reqRole, effectiveUser, effectiveTeamId } = await resolveRequesterContext(req, { currentRole, currentUser });
+    const { filterAuthorizedData, resolveMarketingTeamId, roleIsMarketing } = await getMockData();
+
     // 1. Fetch live records straight from MongoDB Atlas
-    const [tasks, feedbacks, users] = await Promise.all([
+    const [rawTasks, rawFeedbacks, rawUsers] = await Promise.all([
       Task.find().lean(),
       Feedback.find().lean(),
       User.find().lean(),
     ]);
+
+    const normalizedUsers = rawUsers.map(u => ({ ...u, id: u.id || String(u._id) }));
+
+    // Strictly scope AI database snapshot to the caller's role & team (prevents Shivam <-> Mukesh or external leaks via AI)
+    const canSeeAll = !reqRole || reqRole === 'management' || reqRole === 'upper_management' || reqRole === 'tsm';
+    const tasks = canSeeAll
+      ? rawTasks
+      : filterAuthorizedData(rawTasks, effectiveUser, reqRole, normalizedUsers, rawTasks);
+    const feedbacks = canSeeAll
+      ? rawFeedbacks
+      : filterAuthorizedData(rawFeedbacks, effectiveUser, reqRole, normalizedUsers, rawTasks);
+    const users = (roleIsMarketing(reqRole) && effectiveTeamId)
+      ? normalizedUsers.filter(u => (u.role === 'marketing_tl' || u.role === 'marketing_sr') ? resolveMarketingTeamId(u) === effectiveTeamId : true)
+      : normalizedUsers;
 
     // 2. Aggregate statistics
     const totalTasks = tasks.length;
@@ -2091,19 +2234,32 @@ app.post('/api/ai/ask', async (req, res) => {
     const pendingFeedbacks = totalFeedbacks - submittedFeedbacks;
     const reviewedTseCount = feedbacks.filter(f => f.marketingReview?.reviewed).length;
 
-    // Team breakdown
+    // Team breakdown (scoped)
     const mukeshTasks = tasks.filter(t => (t.teamName || '').toLowerCase().includes('mukesh')).length;
     const shivamTasks = tasks.filter(t => (t.teamName || '').toLowerCase().includes('shivam')).length;
+    const teamBreakdownLine = canSeeAll
+      ? `• Tasks by Team: Team Mukesh: ${mukeshTasks} | Team Shivam: ${shivamTasks}`
+      : (effectiveTeamId === 'team-shivam'
+          ? `• Scoped Team Tasks (Team Shivam): ${shivamTasks}`
+          : effectiveTeamId === 'team-mukesh'
+          ? `• Scoped Team Tasks (Team Mukesh): ${mukeshTasks}`
+          : `• Scoped Tasks: ${totalTasks}`);
+
+    const hideRealTeIdentity = roleIsMarketing(reqRole);
+    const visibleRoster = users
+      .filter(u => !(hideRealTeIdentity && (u.role === 'tse' || u.role === 'tsm')))
+      .map(u => `  - ${u.name} (Role: ${u.role}, Dept: ${u.dept || 'Operations'}, ID: ${u.empId || u.tttNbId || u.id})`)
+      .join('\n');
 
     // Construct live MongoDB Atlas Snapshot
     const dbSnapshot = `
 --- LIVE MONGODB ATLAS DATABASE SNAPSHOT (Cluster: TTT-Database, Mumbai ap-south-1) ---
-• Total Team Members: ${totalUsers} active members in roster.
+• Total Visible Members: ${totalUsers} active members in scope.
 • Team Roster Members:
-${users.map(u => `  - ${u.name} (Role: ${u.role}, Dept: ${u.dept || 'Operations'}, ID: ${u.empId || u.tttNbId || u.id})`).join('\n')}
-• Total Tasks in Database: ${totalTasks}
+${visibleRoster}
+• Total Tasks in Scope: ${totalTasks}
   - Done: ${completedTasks} | Pending: ${pendingTasks} | Reschedule: ${rescheduleTasks} | Cancel: ${cancelTasks} | Not Possible: ${notPossibleTasks}
-• Tasks by Team: Team Mukesh: ${mukeshTasks} | Team Shivam: ${shivamTasks}
+${teamBreakdownLine}
 • TE Task Breakdown:
 ${Object.entries(tseBreakdown).map(([name, s]) => `  - ${name}: Total ${s.total} (Done: ${s.done}, Pending: ${s.pending}, Other: ${s.other})`).join('\n')}
 • Feedback & Evaluations:

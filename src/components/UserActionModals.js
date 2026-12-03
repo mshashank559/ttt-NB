@@ -230,15 +230,32 @@ export function EditUserModal({ user, open, onOpenChange }) {
 
     setIsSubmitting(true);
 
+    const cleanNameLower = name.trim().toLowerCase();
+    const cleanEmailLower = email.trim().toLowerCase();
+    let resolvedTeamId = user.teamId;
+    let resolvedTeamName = user.teamName;
+    if (role === 'marketing_tl') {
+      if (cleanNameLower.includes('shivam') || cleanEmailLower.includes('shivam')) {
+        resolvedTeamId = 'team-shivam';
+        resolvedTeamName = 'Team Shivam';
+      } else if (cleanNameLower.includes('mukesh') || cleanEmailLower.includes('mukesh')) {
+        resolvedTeamId = 'team-mukesh';
+        resolvedTeamName = 'Team Mukesh';
+      }
+    }
+
     const updatedData = {
       name: name.trim(),
-      email: email.trim().toLowerCase(),
+      email: cleanEmailLower,
       empId: empId.trim(),
       tttNbId: empId.trim(),
       password: password.trim() || 'NetBounce@2026',
       dept,
       role,
       avatar,
+      ...(resolvedTeamId ? { teamId: resolvedTeamId } : {}),
+      ...(resolvedTeamName ? { teamName: resolvedTeamName } : {}),
+      ...(user.teamLeadId ? { teamLeadId: user.teamLeadId } : {}),
       previousEmail: user.email || '',
       previousId: user.id || user._id || '',
     };
