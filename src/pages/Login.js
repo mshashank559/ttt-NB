@@ -10,13 +10,7 @@ export default function Login() {
   const navigate = useNavigate();
   const [showPassword, setShowPassword] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [email, setEmail] = useState(() => {
-    try {
-      return localStorage.getItem('ttt_remembered_email') || '';
-    } catch (e) {
-      return '';
-    }
-  });
+  const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
 
   // Proactively fetch latest users from MongoDB Atlas on login screen
@@ -79,10 +73,6 @@ export default function Login() {
       toast.error('Please enter your ID / Email');
       return;
     }
-
-    try {
-      localStorage.setItem('ttt_remembered_email', cleanId.toLowerCase());
-    } catch (err) {}
 
     setIsSubmitting(true);
 
@@ -463,9 +453,10 @@ export default function Login() {
                 data-testid="login-email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                placeholder="Enter ID or Email"
+                placeholder="shashank.m@netbounceplacement.com"
                 required
-                autoComplete="username"
+                autoComplete="off"
+                name="nb-login-id"
                 className="curved-field"
               />
             </div>
@@ -491,9 +482,10 @@ export default function Login() {
                 data-testid="login-password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                placeholder="Enter Password"
+                placeholder="Enter password"
                 required
-                autoComplete="current-password"
+                autoComplete="new-password"
+                name="nb-login-pass"
                 className="curved-field"
               />
             </div>
