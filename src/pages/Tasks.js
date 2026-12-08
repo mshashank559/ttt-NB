@@ -2211,6 +2211,16 @@ const EditTaskModal = ({ task, open, onOpenChange }) => {
   );
 };
 
+/** Renders plain note text with URLs turned into clickable links. */
+const renderTseNoteContent = (text) => {
+  const parts = String(text || '').split(/(https?:\/\/[^\s<>"']+)/g);
+  return parts.map((part, i) =>
+    /^https?:\/\//i.test(part)
+      ? <a key={i} href={part} target="_blank" rel="noopener noreferrer" className="text-blue-700 underline break-all hover:text-blue-800">{part}</a>
+      : <React.Fragment key={i}>{part}</React.Fragment>
+  );
+};
+
 const TaskDrawer = ({ task, onClose }) => {
   const { tasks, users, reassignTask, changeTaskStatus, assignMarketingSr, currentRole, currentUser, updateInterviewOutcome, unassignTask, deleteTask, updateTask, candidateSagaEnabled } = useApp();
   const mirageActive = !candidateSagaEnabled;
@@ -2222,6 +2232,14 @@ const TaskDrawer = ({ task, onClose }) => {
   const canReassignTseInDrawer = ['management', 'upper_management', 'tsm'].includes(currentRole);
   const [completionRemark, setCompletionRemark] = useState(task?.completionRemark || task?.remark || '');
   const [selectedStatus, setSelectedStatus] = useState(task?.status || 'Pending');
+  const [tseNoteDraft, setTseNoteDraft] = useState(task?.tseNote?.text || '');
+  const [tseNoteEditing, setTseNoteEditing] = useState(false);
+
+  // "Note for TSE": written by the assigned TSE, read-only for TM / Management / Upper Management
+  const canEditTseNote = currentRole === 'tse' && (
+    task?.assigneeId === currentUser?.id ||
+    (task?.techPerson && task.techPerson === (currentUser?.codeName || currentUser?.name))
+  );
 
   // Candidate TE Work History memo for TM / Management
   const candidateTseHistory = useMemo(() => {
@@ -2249,6 +2267,8 @@ const TaskDrawer = ({ task, onClose }) => {
     if (task) {
       setCompletionRemark(task.completionRemark || task.remark || '');
       setSelectedStatus(task.status || 'Pending');
+      setTseNoteDraft(task.tseNote?.text || '');
+      setTseNoteEditing(false);
     }
   }, [task]);
 
@@ -2832,6 +2852,86 @@ const TaskDrawer = ({ task, onClose }) => {
             <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-sm text-slate-800 leading-relaxed whitespace-pre-wrap">
               {task.notes || 'No additional notes recorded.'}
             </div>
+          </div>
+
+          {/* Note for TSE (written by assigned TSE, visible to TM / Management / Upper Management) */}
+          <div>
+            <div className="text-xs uppercase tracking-wider text-slate-500 font-semibold mb-1.5 flex items-center justify-between">
+              <span className="flex items-center gap-1.5">
+                <StickyNote size={13} className="text-blue-600" /> Note for TSE
+              </span>
+              {canEditTseNote && !tseNoteEditing && (
+                <button
+                  type="button"
+                  data-testid="tse-note-edit-btn"
+                  onClick={() => { setTseNoteDraft(task.tseNote?.text || ''); setTseNoteEditing(true); }}
+                  className="text-[10px] normal-case tracking-normal font-bold text-blue-700 hover:text-blue-900 flex items-center gap-1 cursor-pointer"
+                >
+                  <Pencil size={10} /> {task.tseNote?.text ? 'Edit' : 'Add'}
+                </button>
+              )}
+            </div>
+            {canEditTseNote && tseNoteEditing ? (
+              <div className="space-y-2">
+                <Textarea
+                  data-testid="tse-note-input"
+                  value={tseNoteDraft}
+                  onChange={e => setTseNoteDraft(e.target.value)}
+                  placeholder="Write a note for TM / Management — message, link, anything..."
+                  className="bg-white border-slate-300 text-xs min-h-[80px]"
+                />
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    data-testid="tse-note-save-btn"
+                    onClick={() => {
+                      const targetTaskId = task?.id || task?._id;
+                      if (!targetTaskId) {
+                        toast.error('Task ID missing.');
+                        return;
+                      }
+                      updateTask(targetTaskId, {
+                        tseNote: {
+                          text: tseNoteDraft.trim(),
+                          by: currentUser?.name || 'TE',
+                          byId: currentUser?.id || '',
+                          updatedAt: new Date().toISOString(),
+                        },
+                      });
+                      setTseNoteEditing(false);
+                    }}
+                    className="px-3.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-bold cursor-pointer transition-colors shadow-2xs"
+                  >
+                    Save Note
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { setTseNoteDraft(task.tseNote?.text || ''); setTseNoteEditing(false); }}
+                    className="px-3.5 py-1.5 bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 rounded-lg text-xs font-bold cursor-pointer transition-colors"
+                  >
+                    Cancel
+                  </button>
+                  <span className="text-[10px] text-slate-400 ml-auto">Optional — visible to TM &amp; Management</span>
+                </div>
+              </div>
+            ) : task.tseNote?.text ? (
+              <div className="space-y-1">
+                <div className="p-3.5 rounded-xl bg-blue-50/60 border border-blue-200 text-sm text-slate-800 leading-relaxed whitespace-pre-wrap break-words">
+                  {renderTseNoteContent(task.tseNote.text)}
+                </div>
+                <div className="text-[10px] text-slate-500 flex items-center gap-1.5">
+                  <Pencil size={9} />
+                  <span>
+                    {mirageActive ? 'TE' : (task.tseNote.by || 'TE')}
+                    {task.tseNote.updatedAt ? ` · ${formatDateDisplay(task.tseNote.updatedAt.slice(0, 10))}` : ''}
+                  </span>
+                </div>
+              </div>
+            ) : (
+              <div className="p-3.5 rounded-xl bg-slate-50 border border-dashed border-slate-200 text-sm text-slate-400 italic">
+                {canEditTseNote ? 'No note added yet — use the Add button above.' : 'No note added by TE.'}
+              </div>
+            )}
           </div>
 
           {/* Status & Assignee Controls with Mandatory Remarks on Done */}

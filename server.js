@@ -218,6 +218,12 @@ const TaskSchema = new mongoose.Schema({
   createdById: String,
   description: String,
   notes: String,
+  tseNote: {
+    text: { type: String, default: '' },
+    by: { type: String, default: '' },
+    byId: { type: String, default: '' },
+    updatedAt: { type: String, default: '' },
+  },
   interviewDateTime: String,
   interviewOutcome: String,
   interviewStatus: String,
