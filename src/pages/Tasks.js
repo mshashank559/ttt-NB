@@ -2234,6 +2234,7 @@ const TaskDrawer = ({ task, onClose }) => {
   const [selectedStatus, setSelectedStatus] = useState(task?.status || 'Pending');
   const [tseNoteDraft, setTseNoteDraft] = useState(task?.tseNote?.text || '');
   const [tseNoteEditing, setTseNoteEditing] = useState(false);
+  const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
 
   // "Note for TSE": written by the assigned TSE, read-only for TM / Management / Upper Management
   const canEditTseNote = currentRole === 'tse' && (
@@ -3135,6 +3136,7 @@ const TaskDrawer = ({ task, onClose }) => {
               currentRole !== 'tse' && (
                 roleCanEditAny(currentRole) ||
                 currentRole === 'upper_management' ||
+                currentRole === 'marketing_tl' ||
                 (currentRole === 'external_user' && (isExternalRecord(task) || task?.createdById === currentUser?.id || task?.createdById === 'u-manpatel-01')) ||
                 task?.createdById === currentUser?.id ||
                 task?.assignedSrId === currentUser?.id ||
@@ -3164,12 +3166,7 @@ const TaskDrawer = ({ task, onClose }) => {
                   <button
                     type="button"
                     data-testid="drawer-btn-delete-task"
-                    onClick={() => {
-                      if (window.confirm(`Are you sure you want to delete task ${task.id}? Linked feedback and audit records will remain preserved.`)) {
-                        deleteTask && deleteTask(task.id);
-                        onClose();
-                      }
-                    }}
+                    onClick={() => setDeleteConfirmOpen(true)}
                     className="flex-1 h-9 rounded-lg border border-rose-300 bg-rose-50 text-rose-800 hover:bg-rose-100 text-xs font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
                   >
                     <Trash2 size={14} />
@@ -3180,6 +3177,49 @@ const TaskDrawer = ({ task, onClose }) => {
             );
           })()}
         </div>
+
+        {/* Delete Confirmation Dialog */}
+        <Dialog open={deleteConfirmOpen} onOpenChange={setDeleteConfirmOpen}>
+          <DialogContent className="bg-white border-slate-200 text-slate-900 max-w-md shadow-2xl">
+            <DialogHeader>
+              <DialogTitle className="text-base font-bold text-rose-600 flex items-center gap-2">
+                <Trash2 size={18} />
+                <span>Delete Task Record</span>
+              </DialogTitle>
+              <DialogDescription className="text-xs text-slate-600 leading-relaxed pt-2">
+                Are you sure you want to delete the record for candidate <strong>{task?.candidateName || task?.title || task?.id}</strong>?
+                <br />
+                <span className="text-rose-700 font-semibold block mt-1.5">
+                  This candidate will be permanently deleted from the database. This action cannot be undone.
+                </span>
+                <span className="text-emerald-700 font-semibold block mt-1.5">
+                  ✓ Linked candidate feedback and audit trail records will be safely preserved.
+                </span>
+              </DialogDescription>
+            </DialogHeader>
+            <div className="flex items-center justify-end gap-2 mt-4 pt-3 border-t border-slate-200">
+              <button
+                type="button"
+                onClick={() => setDeleteConfirmOpen(false)}
+                className="px-3.5 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                data-testid="drawer-confirm-delete-task-btn"
+                onClick={() => {
+                  deleteTask && deleteTask(task.id);
+                  setDeleteConfirmOpen(false);
+                  onClose();
+                }}
+                className="px-4 py-1.5 rounded-lg bg-rose-600 text-white text-xs font-bold hover:bg-rose-700 shadow-sm transition-colors cursor-pointer"
+              >
+                Confirm Delete
+              </button>
+            </div>
+          </DialogContent>
+        </Dialog>
       </SheetContent>
     </Sheet>
   );
@@ -3318,8 +3358,11 @@ const DeleteTaskModal = ({ task, open, onOpenChange, onConfirm }) => {
             <span>Delete Task Record</span>
           </DialogTitle>
           <DialogDescription className="text-xs text-slate-600 leading-relaxed pt-2">
-            Are you sure you want to delete task <strong>{task.id}</strong> for candidate <strong>{task.candidateName || task.title}</strong>?
+            Are you sure you want to delete the record for candidate <strong>{task.candidateName || task.title || task.id}</strong>?
             <br />
+            <span className="text-rose-700 font-semibold block mt-1.5">
+              This candidate will be permanently deleted from the database. This action cannot be undone.
+            </span>
             <span className="text-emerald-700 font-semibold block mt-1.5">
               ✓ Linked candidate feedback and audit trail records will be safely preserved.
             </span>
@@ -3383,6 +3426,7 @@ export default function Tasks() {
   const canDeleteTask = (t) => {
     if (!t || currentRole === 'tse') return false;
     if (canManageTasks) return true;
+    if (currentRole === 'marketing_tl') return true;
     if (currentRole === 'external_user') {
       return isExternalRecord(t) || t.createdById === currentUser?.id || t.createdById === 'u-manpatel-01';
     }
