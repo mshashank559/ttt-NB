@@ -10,7 +10,7 @@ import {
 import { toast } from 'sonner';
 import { useApp } from '../context/AppContext';
 import { PageHeader, SectionCard, StatusBadge, Pagination } from '../components/common';
-import { calculateOverallRating, TECH_SUPPORT_TEAM, ROLES, roleIsMarketing, TSE_IDS, TSM_IDS, getTseId, getTseRealName, isExternalRecord, getRecordTeamId, resolveMarketingTeamName } from '../data/mockData';
+import { calculateOverallRating, TECH_SUPPORT_TEAM, ROLES, roleIsMarketing, TSE_IDS, TSM_IDS, getTseId, getTseRealName, isExternalRecord, getRecordTeamId, resolveMarketingTeamName, isTeCodeOnlyViewUser, getTseCodeOnlyLabel } from '../data/mockData';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '../components/ui/dialog';
 import { Textarea } from '../components/ui/textarea';
 
@@ -109,7 +109,8 @@ export const isCancelledOrRescheduled = (statusRaw, ivStatusRaw, outcomeRaw) => 
 
 export default function FeedbackPage() {
   const { feedbacks, addMarketingReview, submitCandidateFeedback, currentRole, currentUser, createPendingFeedbackLink, slaTickets, updateSlaTicket, tasks, users, candidateSagaEnabled } = useApp();
-  const canViewRealName = ['upper_management', 'management', 'tsm'].includes(currentRole);
+  const teCodeOnly = isTeCodeOnlyViewUser(currentUser);
+  const canViewRealName = !teCodeOnly && ['upper_management', 'management', 'tsm'].includes(currentRole);
   const canViewTseReviewCol = ['upper_management', 'tsm', 'management', 'marketing_tl', 'marketing_sr'].includes(currentRole);
   const canSubmitReview = currentRole !== 'marketing_tl' && ['marketing_sr', 'recruiter', 'management', 'upper_management'].includes(currentRole);
 
@@ -789,17 +790,18 @@ export default function FeedbackPage() {
                         >
                           {(() => {
                             const codeNameDisplay = row.techSupport && row.techSupport !== 'Code Name Unassigned' ? row.techSupport : 'Unassigned';
-                            const officialIdDisplay = row.techSupportId || (codeNameDisplay !== 'Unassigned' ? TSE_IDS[codeNameDisplay] : '') || '';
+                            const officialIdDisplay = row.techSupportId || (codeNameDisplay !== 'Unassigned' ? (TSE_IDS[codeNameDisplay] || getTseCodeOnlyLabel(codeNameDisplay)) : '') || '';
                             const realNameDisplay = row.employeeName || (codeNameDisplay !== 'Unassigned' ? getTseRealName(codeNameDisplay) : '');
                             const emailDisplay = row.techSupportEmail || '';
+                            const showIdOnly = roleIsMarketing(currentRole) || teCodeOnly;
 
                             return (
                               <>
                                 <div className="h-7 w-7 rounded-lg bg-blue-50 border border-blue-200 text-[#1416c1] flex items-center justify-center font-bold text-xs shrink-0 group-hover/btn:border-[#1416c1]">
-                                  {roleIsMarketing(currentRole) ? '#' : (codeNameDisplay?.charAt(0) || 'T')}
+                                  {showIdOnly ? '#' : (codeNameDisplay?.charAt(0) || 'T')}
                                 </div>
                                 <div>
-                                  {roleIsMarketing(currentRole) ? (
+                                  {showIdOnly ? (
                                     <div className="font-bold text-[#1416c1] font-mono text-xs group-hover/btn:underline flex items-center gap-1">
                                       <span>{officialIdDisplay || 'Unassigned'}</span>
                                       <ChevronRight size={13} className="opacity-0 group-hover/btn:opacity-100 -translate-x-1 group-hover/btn:translate-x-0 transition-all text-[#1416c1]" />
@@ -1030,8 +1032,8 @@ export default function FeedbackPage() {
                 <span>Tech Support Detail View</span>
               </div>
               <DialogTitle className="text-2xl font-bold text-slate-900 mt-1 flex items-center gap-3">
-                {roleIsMarketing(currentRole) ? (
-                  <span className="font-mono text-[#1416c1]">{TECH_SUPPORT_TEAM.find(t => t.supportName === selectedTechSupport?.name)?.id || selectedTechSupport?.name || 'TE-ID'}</span>
+                {(roleIsMarketing(currentRole) || teCodeOnly) ? (
+                  <span className="font-mono text-[#1416c1]">{TECH_SUPPORT_TEAM.find(t => t.supportName === selectedTechSupport?.name)?.id || (teCodeOnly ? getTseCodeOnlyLabel(selectedTechSupport?.name) : selectedTechSupport?.name) || 'TE-ID'}</span>
                 ) : (
                   <>
                     <span>{selectedTechSupport?.name}</span>
@@ -1242,8 +1244,8 @@ export default function FeedbackPage() {
                     <div>
                       <div className="text-[10px] uppercase text-slate-500 font-bold">Assigned Tech Support Engineer</div>
                       <div className="text-slate-900 font-bold flex items-center gap-1.5 mt-0.5">
-                        <span className="text-[#1416c1]">{activeCandidateFeedback.techSupport}</span>
-                        {activeCandidateFeedback.techSupportId && (
+                        <span className="text-[#1416c1]">{teCodeOnly ? (activeCandidateFeedback.techSupportId || getTseCodeOnlyLabel(activeCandidateFeedback.techSupport)) : activeCandidateFeedback.techSupport}</span>
+                        {!teCodeOnly && activeCandidateFeedback.techSupportId && (
                           <span className="text-[9px] font-mono px-1.5 py-0.2 rounded bg-blue-50 text-[#1416c1] border border-blue-200">
                             {activeCandidateFeedback.techSupportId}
                           </span>

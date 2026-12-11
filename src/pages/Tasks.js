@@ -5,7 +5,7 @@ import { Plus, Search, UserRound, Calendar as CalIcon, Clock, Building2, Briefca
 import { toast } from 'sonner';
 import { useApp } from '../context/AppContext';
 import { PageHeader, StatusBadge, TaskTypeBadge, SectionCard, EmptyState, Pagination } from '../components/common';
-import { TASK_TYPES, TASK_STATUSES, MARKETING_TEAMS, getTseCodeName, getTsmCodeName, roleIsMarketing, getInterviewTimingMeta, sortTasksByInterviewPriority, getTaskScheduleMeta, getSmartTseRecommendations, INTERVIEW_OUTCOMES, TSE_IDS, getTseId, getTseRealName, checkTseAvailability, parseDurationMinutes, isExternalRecord, isExcludedFromTseAssign, formatDisplayTaskType, formatDisplayTaskTitle, formatInterviewText, resolveMarketingTeamId, resolveMarketingTeamName, doesRecordBelongToTeam } from '../data/mockData';
+import { TASK_TYPES, TASK_STATUSES, MARKETING_TEAMS, getTseCodeName, getTsmCodeName, roleIsMarketing, getInterviewTimingMeta, sortTasksByInterviewPriority, getTaskScheduleMeta, getSmartTseRecommendations, INTERVIEW_OUTCOMES, TSE_IDS, getTseId, getTseRealName, checkTseAvailability, parseDurationMinutes, isExternalRecord, isExcludedFromTseAssign, formatDisplayTaskType, formatDisplayTaskTitle, formatInterviewText, resolveMarketingTeamId, resolveMarketingTeamName, doesRecordBelongToTeam, isTeCodeOnlyViewUser, getTseCodeOnlyLabel } from '../data/mockData';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '../components/ui/dialog';
 import { Input } from '../components/ui/input';
 import { Textarea } from '../components/ui/textarea';
@@ -335,7 +335,8 @@ const CreateTaskModal = ({ open, onOpenChange }) => {
   const { users, addTask, tasks, feedbacks, currentRole, currentUser, candidateSagaEnabled } = useApp();
   const mirageActive = !candidateSagaEnabled;
   const tseUsers = users.filter(u => (u.role === 'tse' || u.role === 'tsm') && !isExcludedFromTseAssign(u));
-  const canViewRealName = ['tsm', 'management', 'upper_management'].includes(currentRole);
+  const teCodeOnly = isTeCodeOnlyViewUser(currentUser);
+  const canViewRealName = !teCodeOnly && ['tsm', 'management', 'upper_management'].includes(currentRole);
   const todayStr = new Date().toISOString().slice(0, 10);
 
   const isMarketingUser = roleIsMarketing(currentRole) || currentRole === 'marketing_tl' || currentRole === 'marketing_sr';
@@ -658,7 +659,7 @@ const CreateTaskModal = ({ open, onOpenChange }) => {
       const rating = fb?.candidateFeedback?.performanceRating || fb?.candidateFeedback?.experienceRating;
       return {
         date: t.date || t.dueDate,
-        techPerson: roleIsMarketing(currentRole) ? (t.techPersonId || 'TE-ID') : t.techPerson,
+        techPerson: (roleIsMarketing(currentRole) || teCodeOnly) ? getTseCodeOnlyLabel(t.techPerson || t.techPersonId || t.assigneeId) : t.techPerson,
         companyName: t.companyName,
         status: t.status,
         rating,
@@ -1070,9 +1071,11 @@ const CreateTaskModal = ({ open, onOpenChange }) => {
                     const realName = getTseRealName(u.name) || getTseRealName(u.id);
                     const avail = tseAvailabilityMap[u.id];
                     const isOccupied = avail && !avail.available;
-                    const displayName = canViewRealName && realName && realName.toLowerCase() !== codeName.toLowerCase()
+                    const displayName = teCodeOnly
+                      ? `${getTseCodeOnlyLabel(codeName)}${u.role === 'tsm' ? ' [TM]' : ''}`
+                      : (canViewRealName && realName && realName.toLowerCase() !== codeName.toLowerCase()
                       ? `${codeName} (${realName})${u.role === 'tsm' ? ' [TM]' : ''}`
-                      : (u.role === 'tsm' ? `${codeName} [TM]` : codeName);
+                      : (u.role === 'tsm' ? `${codeName} [TM]` : codeName));
 
                     return (
                       <SelectItem key={u.id} value={u.id} disabled={isOccupied && !allowTseOverride}>
@@ -1177,7 +1180,7 @@ const CreateTaskModal = ({ open, onOpenChange }) => {
                   </span>
                 </div>
                 <span className="text-[10px] font-medium text-slate-500">
-                  {canViewRealName ? 'Authorized: Code Name & Real Name visible' : 'Code Names only'}
+                  {teCodeOnly ? 'Official TE IDs only' : (canViewRealName ? 'Authorized: Code Name & Real Name visible' : 'Code Names only')}
                 </span>
               </div>
 
@@ -1202,7 +1205,7 @@ const CreateTaskModal = ({ open, onOpenChange }) => {
                           {/* TOP: Code Name + Real Name (Upper Mgmt / Mgmt / TM) + Official ID + Badges */}
                           <div className="flex items-center gap-2 flex-wrap">
                             <span className="font-bold text-slate-900 text-xs">
-                              {rec.codeName}
+                              {teCodeOnly ? rec.officialId : rec.codeName}
                             </span>
                             {canViewRealName && rec.realName && rec.realName.toLowerCase() !== rec.codeName.toLowerCase() && (
                               <span className="text-xs font-semibold text-blue-700 bg-blue-50 border border-blue-200 px-1.5 py-0.5 rounded">
@@ -1427,7 +1430,8 @@ const EditTaskModal = ({ task, open, onOpenChange }) => {
   const { users, updateTask, currentRole, currentUser, candidateSagaEnabled } = useApp();
   const mirageActive = !candidateSagaEnabled;
   const tseUsers = users.filter(u => (u.role === 'tse' || u.role === 'tsm') && !isExcludedFromTseAssign(u));
-  const canViewRealName = ['tsm', 'management', 'upper_management'].includes(currentRole);
+  const teCodeOnly = isTeCodeOnlyViewUser(currentUser);
+  const canViewRealName = !teCodeOnly && ['tsm', 'management', 'upper_management'].includes(currentRole);
   const canAssignTse = ['tsm', 'management', 'upper_management'].includes(currentRole);
   const isMarketingUser = roleIsMarketing(currentRole) || currentRole === 'marketing_tl' || currentRole === 'marketing_sr';
 
@@ -2097,9 +2101,11 @@ const EditTaskModal = ({ task, open, onOpenChange }) => {
                   {tseUsers.map(u => {
                     const codeName = u.codeName || u.name;
                     const realName = getTseRealName(u.name) || getTseRealName(u.id);
-                    const displayName = canViewRealName && realName && realName.toLowerCase() !== codeName.toLowerCase()
+                    const displayName = teCodeOnly
+                      ? `${getTseCodeOnlyLabel(codeName)}${u.role === 'tsm' ? ' [TM]' : ''}`
+                      : (canViewRealName && realName && realName.toLowerCase() !== codeName.toLowerCase()
                       ? `${codeName} (${realName})${u.role === 'tsm' ? ' [TM]' : ''}`
-                      : (u.role === 'tsm' ? `${codeName} [TM]` : codeName);
+                      : (u.role === 'tsm' ? `${codeName} [TM]` : codeName));
 
                     return (
                       <SelectItem key={u.id} value={u.id}>
@@ -2224,7 +2230,8 @@ const renderTseNoteContent = (text) => {
 const TaskDrawer = ({ task, onClose }) => {
   const { tasks, users, reassignTask, changeTaskStatus, assignMarketingSr, currentRole, currentUser, updateInterviewOutcome, unassignTask, deleteTask, updateTask, candidateSagaEnabled } = useApp();
   const mirageActive = !candidateSagaEnabled;
-  const canViewRealName = ['tsm', 'management', 'upper_management'].includes(currentRole);
+  const teCodeOnly = isTeCodeOnlyViewUser(currentUser);
+  const canViewRealName = !teCodeOnly && ['tsm', 'management', 'upper_management'].includes(currentRole);
   const assignee = users.find(u => u.id === task?.assigneeId);
   const creator = users.find(u => u.id === task?.createdById);
   const tseUsers = (users || []).filter(u => (u.role === 'tse' || u.role === 'tsm') && !isExcludedFromTseAssign(u));
@@ -2324,7 +2331,7 @@ const TaskDrawer = ({ task, onClose }) => {
     if (isExt) {
       toast.success(`External Unbranded Feedback Link generated & copied for ${t.candidateName || 'Candidate'}!`);
     } else {
-      toast.success(`Feedback Link generated & copied! Recruiter: ${recruiter} • TE: ${tseCodeName} (${officialTseId}) • Role: ${jobRole}`);
+      toast.success(`Feedback Link generated & copied! Recruiter: ${recruiter} • TE: ${teCodeOnly ? officialTseId : `${tseCodeName} (${officialTseId})`} • Role: ${jobRole}`);
     }
   };
 
@@ -2542,6 +2549,7 @@ const TaskDrawer = ({ task, onClose }) => {
                         (assignee?.name ? getTseCodeName(assignee.name) : '') ||
                         task.techPerson ||
                         'TE';
+                      const cLabel = teCodeOnly ? getTseCodeOnlyLabel(cName) : cName;
                       const rName = getTseRealName(cName) ||
                         getTseRealName(task.techPerson) ||
                         getTseRealName(assignee?.name) ||
@@ -2549,7 +2557,7 @@ const TaskDrawer = ({ task, onClose }) => {
                         (assignee?.role === 'tse' ? assignee.name : '');
                       return (
                         <div>
-                          <div className="font-bold text-slate-900 text-sm">{cName}</div>
+                          <div className="font-bold text-slate-900 text-sm">{cLabel}</div>
                           {canViewRealName && rName && rName.toLowerCase() !== cName.toLowerCase() && (
                             <div className="text-xs text-slate-500 font-normal mt-0.5">
                               ({rName})
@@ -2750,9 +2758,9 @@ const TaskDrawer = ({ task, onClose }) => {
                                 <span className="text-blue-700 font-mono text-[10px] bg-blue-50 px-1 py-0.5 rounded border border-blue-200">
                                   {tseId}
                                 </span>
-                                <span>{cName}</span>
+                                {!teCodeOnly && <span>{cName}</span>}
                               </div>
-                              {rName && rName.toLowerCase() !== cName.toLowerCase() && (
+                              {canViewRealName && rName && rName.toLowerCase() !== cName.toLowerCase() && (
                                 <div className="text-[11px] text-slate-500 font-medium mt-0.5">
                                   Real: <span className="text-slate-800 font-semibold">{rName}</span>
                                 </div>
@@ -2923,7 +2931,7 @@ const TaskDrawer = ({ task, onClose }) => {
                 <div className="text-[10px] text-slate-500 flex items-center gap-1.5">
                   <Pencil size={9} />
                   <span>
-                    {mirageActive ? 'TE' : (task.tseNote.by || 'TE')}
+                    {mirageActive ? 'TE' : (teCodeOnly ? getTseCodeOnlyLabel(task.tseNote.by) : (task.tseNote.by || 'TE'))}
                     {task.tseNote.updatedAt ? ` · ${formatDateDisplay(task.tseNote.updatedAt.slice(0, 10))}` : ''}
                   </span>
                 </div>
@@ -2994,7 +3002,7 @@ const TaskDrawer = ({ task, onClose }) => {
                               <SelectItem key={u.id} value={u.id} disabled={isOccupied} className="text-xs py-1.5">
                                 <div className="flex items-center justify-between w-full gap-2.5">
                                   <div>
-                                    <span className="font-bold">{codeName}</span>
+                                    <span className="font-bold">{teCodeOnly ? getTseCodeOnlyLabel(codeName) : codeName}</span>
                                     {canViewRealName && realName && realName.toLowerCase() !== codeName.toLowerCase() && (
                                       <span className="text-[11px] text-slate-500 ml-1.5 font-normal">({realName})</span>
                                     )}
@@ -3444,7 +3452,8 @@ export default function Tasks() {
 
   const tseUsers = useMemo(() => (users || []).filter(u => (u.role === 'tse' || u.role === 'tsm') && !isExcludedFromTseAssign(u)), [users]);
   const canAssignTse = ['tsm', 'management', 'upper_management'].includes(currentRole);
-  const canViewRealName = ['tsm', 'management', 'upper_management'].includes(currentRole);
+  const teCodeOnly = isTeCodeOnlyViewUser(currentUser);
+  const canViewRealName = !teCodeOnly && ['tsm', 'management', 'upper_management'].includes(currentRole);
 
   const isMarketingTl = currentRole === 'marketing_tl';
   const tlTeam = resolveMarketingTeamId(currentUser);
@@ -3733,7 +3742,7 @@ export default function Tasks() {
                 <SelectItem value="all">All Tech Persons</SelectItem>
                 {users.filter(u => u.role === 'tse').map(u => (
                   <SelectItem key={u.id} value={u.id}>
-                    {roleIsMarketing(currentRole) ? (u.empId || u.tttNbId || u.id) : u.name}
+                    {(roleIsMarketing(currentRole) || teCodeOnly) ? (u.empId || u.tttNbId || u.id) : u.name}
                   </SelectItem>
                 ))}
               </SelectContent>
@@ -3820,6 +3829,8 @@ export default function Tasks() {
                         ? (a?.empId || a?.tttNbId || t.techPersonId || t.assigneeId || 'TE-ID')
                         : currentRole === 'external_user'
                         ? 'Assigned Technical Engineer'
+                        : teCodeOnly
+                        ? getTseCodeOnlyLabel(codeName)
                         : codeName));
                   const timing = t.interviewDateTime ? getInterviewTimingMeta(t.interviewDateTime) : null;
                   const currentAssigneeId = t.assigneeId || tseUsers.find(u =>
@@ -4082,7 +4093,7 @@ export default function Tasks() {
                                       >
                                         <div className="flex items-center justify-between w-full gap-2.5">
                                           <div className="flex items-center gap-1.5 flex-wrap">
-                                            <span className="font-bold text-slate-900">{cName}</span>
+                                            <span className="font-bold text-slate-900">{teCodeOnly ? getTseCodeOnlyLabel(cName) : cName}</span>
                                             {canViewRealName && rName && rName.toLowerCase() !== cName.toLowerCase() && (
                                               <span className="text-[11px] text-slate-500 font-normal">({rName})</span>
                                             )}

@@ -12,7 +12,7 @@ import autoTable from 'jspdf-autotable';
 
 import { useApp } from '../context/AppContext';
 import { PageHeader, SectionCard, StatusBadge, Pagination } from '../components/common';
-import { calculateOverallRating, TECH_SUPPORT_TEAM, roleIsMarketing, TSE_IDS, getTseId, getTseRealName, formatDisplayTaskType, formatInterviewText, getRecordTeamId, resolveMarketingTeamName } from '../data/mockData';
+import { calculateOverallRating, TECH_SUPPORT_TEAM, roleIsMarketing, TSE_IDS, getTseId, getTseRealName, formatDisplayTaskType, formatInterviewText, getRecordTeamId, resolveMarketingTeamName, isTeCodeOnlyViewUser, getTseCodeOnlyLabel } from '../data/mockData';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '../components/ui/dialog';
 
 // Performance Classification Utility (Configurable thresholds)
@@ -163,8 +163,9 @@ const sessionTypeBadge = {
 };
 
 export default function ReportsPage() {
-  const { feedbacks, tasks, users, currentRole, candidateSagaEnabled } = useApp();
-  const canViewRealName = ['upper_management', 'management'].includes(currentRole);
+  const { feedbacks, tasks, users, currentRole, currentUser, candidateSagaEnabled } = useApp();
+  const teCodeOnly = isTeCodeOnlyViewUser(currentUser);
+  const canViewRealName = !teCodeOnly && ['upper_management', 'management'].includes(currentRole);
 
   // Search & Filters State
   const [search, setSearch] = useState('');
@@ -549,6 +550,11 @@ export default function ReportsPage() {
       };
     });
 
+    // TE Code-Only View (Rudra & Shilp): replace code name with official TE ID everywhere
+    if (teCodeOnly) {
+      result = result.map(t => ({ ...t, name: t.id || getTseCodeOnlyLabel(t.codeName), employeeName: '', email: '' }));
+    }
+
     // If specific TE selected in filter dropdown, restrict result to that TE
     if (selectedTseFilter !== 'all') {
       result = result.filter(t =>
@@ -564,7 +570,7 @@ export default function ReportsPage() {
     }
 
     return result;
-  }, [filteredSessions, selectedTseFilter, perfFilter]);
+  }, [filteredSessions, selectedTseFilter, perfFilter, teCodeOnly]);
 
   // Sorted TE Table Data
   const sortedTseList = useMemo(() => {
@@ -745,7 +751,7 @@ export default function ReportsPage() {
       // Top 3 Table (Pass _rating object to draw vector stars without overlapping text behind)
       const topTseRows = topPerformers.map((t, idx) => [
         `#${idx + 1}`,
-        `${t.name} (${t.id})`,
+        teCodeOnly ? t.id : `${t.name} (${t.id})`,
         `${t.candidatesHandled}`,
         t.candidateAvg !== null ? `${t.candidateAvg.toFixed(2)}` : 'N/A',
         t.marketingAvg !== null ? `${t.marketingAvg.toFixed(2)}` : 'N/A',
@@ -810,7 +816,7 @@ export default function ReportsPage() {
 
       const fullTseTableRows = sortedTseList.map(t => [
         t.id,
-        canViewRealName && t.employeeName ? `${t.name} (${t.employeeName})` : t.name,
+        teCodeOnly ? t.id : (canViewRealName && t.employeeName ? `${t.name} (${t.employeeName})` : t.name),
         t.email,
         `${t.candidatesHandled}`,
         t.candidateAvg !== null ? `${t.candidateAvg.toFixed(2)}` : '—',
@@ -864,7 +870,7 @@ export default function ReportsPage() {
         doc.setFont('helvetica', 'bold');
         doc.setFontSize(9);
         doc.setTextColor(15, 23, 42);
-        doc.text(`${tse.name} (${tse.id}) — ${tse.candidatesHandled} Candidates Handled  |  Overall: ${tse.overallRatingFormatted ? tse.overallRatingFormatted + ' / 5.0' : 'Not Rated'}`, 17, drillY + 6);
+        doc.text(`${teCodeOnly ? tse.id : `${tse.name} (${tse.id})`} — ${tse.candidatesHandled} Candidates Handled  |  Overall: ${tse.overallRatingFormatted ? tse.overallRatingFormatted + ' / 5.0' : 'Not Rated'}`, 17, drillY + 6);
 
         const candidateRows = tse.sessions.map(s => {
           const ratingObj = calculateOverallRating(s.candidateFeedback, s.marketingReview);
@@ -968,7 +974,7 @@ export default function ReportsPage() {
         ['Rank', 'TE Name', 'TE ID', 'Candidates Handled', 'Overall Rating', 'Overall Rating Stars', 'Performance Tier'],
         ...topPerformers.map((t, idx) => [
           idx + 1,
-          t.name,
+          teCodeOnly ? t.id : t.name,
           t.id,
           t.candidatesHandled,
           t.overallRating !== null ? Number(t.overallRating.toFixed(2)) : 'N/A',
@@ -1042,7 +1048,7 @@ export default function ReportsPage() {
           return [
             s.date,
             s.techSupportId || '—',
-            roleIsMarketing(currentRole) ? (s.techSupportId || 'TE-ID') : s.techSupport,
+            (roleIsMarketing(currentRole) || teCodeOnly) ? (s.techSupportId || 'TE-ID') : s.techSupport,
             canViewRealName ? (s.techSupportEmail || '—') : '—',
             s.candidateName,
             s.candidateEmail || '—',
@@ -1061,7 +1067,7 @@ export default function ReportsPage() {
         return [
           s.date,
           s.techSupportId || '—',
-          roleIsMarketing(currentRole) ? (s.techSupportId || 'TE-ID') : s.techSupport,
+          (roleIsMarketing(currentRole) || teCodeOnly) ? (s.techSupportId || 'TE-ID') : s.techSupport,
           canViewRealName ? (s.techSupportEmail || '—') : '—',
           s.candidateName,
           s.candidateEmail || '—',
@@ -1418,7 +1424,7 @@ export default function ReportsPage() {
           >
             <option value="all">All TEs</option>
             {TECH_SUPPORT_TEAM.map(t => (
-              <option key={t.id} value={t.supportName}>{t.supportName} ({t.id})</option>
+              <option key={t.id} value={t.supportName}>{teCodeOnly ? t.id : `${t.supportName} (${t.id})`}</option>
             ))}
           </select>
 
@@ -1620,7 +1626,7 @@ export default function ReportsPage() {
                         </div>
                         <div>
                           <div className="font-semibold text-slate-900 group-hover:text-blue-700 transition-colors">
-                            {roleIsMarketing(currentRole) ? (tse.id || 'TE-ID') : tse.name}
+                            {(roleIsMarketing(currentRole) || teCodeOnly) ? (tse.id || 'TE-ID') : tse.name}
                           </div>
                           {!roleIsMarketing(currentRole) && canViewRealName && tse.employeeName && (
                             <div className="text-[10px] text-slate-500 truncate">
@@ -1633,7 +1639,7 @@ export default function ReportsPage() {
 
                     {/* Column 3: Email */}
                     <td className="py-3.5 px-4 text-slate-600 font-mono text-[11px]">
-                      {roleIsMarketing(currentRole) ? '—' : tse.email}
+                      {(roleIsMarketing(currentRole) || teCodeOnly) ? '—' : tse.email}
                     </td>
 
                     {/* Column 4: Candidates Handled */}
@@ -1704,7 +1710,7 @@ export default function ReportsPage() {
                 <span>TE Performance & Feedback Intelligence</span>
               </div>
               <DialogTitle className="text-2xl font-bold text-slate-900 mt-1 flex items-center gap-2.5 flex-wrap">
-                <span>{roleIsMarketing(currentRole) ? (drillDownTse?.id || 'TE-ID') : drillDownTse?.name}</span>
+                <span>{(roleIsMarketing(currentRole) || teCodeOnly) ? (drillDownTse?.id || 'TE-ID') : drillDownTse?.name}</span>
                 <span className="text-xs font-mono px-2 py-0.5 rounded bg-blue-50 border border-blue-200 text-blue-700 font-semibold">
                   {drillDownTse?.id}
                 </span>

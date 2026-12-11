@@ -3,7 +3,7 @@ import { motion } from 'framer-motion';
 import { Shield, UserRound, Calendar, X } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { PageHeader, StatusBadge, SectionCard, EmptyState, KpiCard, Pagination } from '../components/common';
-import { INTERVIEW_STATUSES, roleIsMarketing, formatInterviewText, resolveMarketingTeamId, resolveMarketingTeamName, doesRecordBelongToTeam } from '../data/mockData';
+import { INTERVIEW_STATUSES, roleIsMarketing, formatInterviewText, resolveMarketingTeamId, resolveMarketingTeamName, doesRecordBelongToTeam, isTeCodeOnlyViewUser, getTseCodeOnlyLabel } from '../data/mockData';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '../components/ui/dialog';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui/select';
 import { formatTaskDate, formatTaskDuration } from './Tasks';
@@ -465,7 +465,7 @@ export default function Interviews() {
                           </div>
                         )}
                         {interviewer && !isMk && (
-                          <div className="mt-2 text-[11px] text-indigo-600 font-medium">Interviewer: {interviewer.name}</div>
+                          <div className="mt-2 text-[11px] text-indigo-600 font-medium">Interviewer: {isTeCodeOnlyViewUser(currentUser) ? getTseCodeOnlyLabel(interviewer.name) : interviewer.name}</div>
                         )}
                         {isMk && i.assignedSrName && (
                           <div className="mt-2 text-[11px] text-slate-400">Assigned SR: {i.assignedSrName}</div>

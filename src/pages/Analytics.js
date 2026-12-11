@@ -8,13 +8,14 @@ import { LineChart as LineChartIcon, PieChart as PieChartIcon, BarChart3, UserRo
 import { useApp } from '../context/AppContext';
 import { PageHeader, SectionCard } from '../components/common';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui/select';
-import { PRIORITIES, TASK_STATUSES } from '../data/mockData';
+import { PRIORITIES, TASK_STATUSES, isTeCodeOnlyViewUser, getTseCodeOnlyLabel } from '../data/mockData';
 
 const palette = ['#3B82F6', '#10B981', '#8B5CF6', '#F59E0B', '#06B6D4', '#EC4899', '#64748B'];
 const tipStyle = { backgroundColor: '#FFFFFF', border: '1px solid #E2E8F0', borderRadius: 10, color: '#0F172A', fontSize: 12, boxShadow: '0 4px 12px rgba(0,0,0,0.08)' };
 
 export default function Analytics() {
-  const { tasks, visibleInterviews, users, candidateSagaEnabled } = useApp();
+  const { tasks, visibleInterviews, users, currentUser, candidateSagaEnabled } = useApp();
+  const teCodeOnly = isTeCodeOnlyViewUser(currentUser);
   const [filters, setFilters] = useState({ range: '7d', team: 'all', tse: 'all', tsm: 'all', status: 'all', priority: 'all' });
 
   const tsms = useMemo(() => users.filter(u => u.role === 'tsm'), [users]);
@@ -112,7 +113,7 @@ export default function Analytics() {
 
       return {
         id: tse.id,
-        name: tse.name,
+        name: teCodeOnly ? getTseCodeOnlyLabel(tse.name) : tse.name,
         total,
         outcomesCount,
         selectedCount,
@@ -122,7 +123,7 @@ export default function Analytics() {
         rejectionRate,
       };
     }).filter(p => filters.tse === 'all' || p.id === filters.tse);
-  }, [tses, filteredInterviews, filters.tse]);
+  }, [tses, filteredInterviews, filters.tse, teCodeOnly]);
 
   const trend = useMemo(() => {
     const daysCount = filters.range === '7d' ? 7 : filters.range === '30d' ? 14 : 20;
@@ -148,12 +149,12 @@ export default function Analytics() {
   const perTse = useMemo(() => {
     const tses = users.filter(u => u.role === 'tse');
     return tses.map(u => ({
-      name: u.name.split(' ')[0],
+      name: teCodeOnly ? getTseCodeOnlyLabel(u.name) : u.name.split(' ')[0],
       completed: filtered.filter(t => t.assigneeId === u.id && (t.status === 'Completed' || t.status === 'Done')).length,
       inProgress: filtered.filter(t => t.assigneeId === u.id && t.status === 'In Progress').length,
       pending: filtered.filter(t => t.assigneeId === u.id && t.status === 'Pending').length,
     }));
-  }, [filtered, users]);
+  }, [filtered, users, teCodeOnly]);
 
   const hasTseProductivity = perTse.some(t => t.completed > 0 || t.inProgress > 0 || t.pending > 0);
 
@@ -210,7 +211,7 @@ export default function Analytics() {
             <SelectTrigger data-testid="an-tse" className="bg-white border-slate-300 text-slate-900"><SelectValue placeholder="TE" /></SelectTrigger>
             <SelectContent className="bg-white border-slate-200 text-slate-900">
               <SelectItem value="all">All TEs</SelectItem>
-              {tses.map(u => <SelectItem key={u.id} value={u.id}>{u.name}</SelectItem>)}
+              {tses.map(u => <SelectItem key={u.id} value={u.id}>{teCodeOnly ? getTseCodeOnlyLabel(u.name) : u.name}</SelectItem>)}
             </SelectContent>
           </Select>
           <Select value={filters.tsm} onValueChange={v => setFilters({...filters, tsm: v})}>

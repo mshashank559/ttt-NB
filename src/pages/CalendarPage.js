@@ -7,7 +7,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { PageHeader, SectionCard, StatusBadge } from '../components/common';
-import { formatDisplayTaskType, formatInterviewText, resolveMarketingTeamId, resolveMarketingTeamName, doesRecordBelongToTeam, roleIsMarketing } from '../data/mockData';
+import { formatDisplayTaskType, formatInterviewText, resolveMarketingTeamId, resolveMarketingTeamName, doesRecordBelongToTeam, roleIsMarketing, isTeCodeOnlyViewUser, getTseCodeOnlyLabel } from '../data/mockData';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '../components/ui/dialog';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui/select';
 
@@ -61,7 +61,7 @@ function formatDateString(isoString) {
 }
 
 export default function CalendarPage() {
-  const { events, tasks, interviews, feedbacks, users, currentRole, candidateSagaEnabled } = useApp();
+  const { events, tasks, interviews, feedbacks, users, currentRole, currentUser, candidateSagaEnabled } = useApp();
   const mirageActive = !candidateSagaEnabled;
   const [view, setView] = useState('month');
   const [cursor, setCursor] = useState(new Date());
@@ -154,7 +154,9 @@ export default function CalendarPage() {
                 : (t.time || '')));
 
       const isInterview = t.taskType === 'Interview' || t.category === 'Interview' || Boolean(t.interviewDateTime);
-      const techPersonDisplay = t.codeName || t.techPerson || 'Unassigned';
+      const techPersonDisplay = isTeCodeOnlyViewUser(currentUser)
+        ? getTseCodeOnlyLabel(t.codeName || t.techPerson)
+        : (t.codeName || t.techPerson || 'Unassigned');
 
       // Remark strictly from task or legitimate status (no bogus "Feedback submitted")
       const remarkDisplay = hasFeedbackSubmitted
@@ -225,7 +227,7 @@ export default function CalendarPage() {
     });
 
     return list;
-  }, [tasks, feedbacks, events, interviews, teamFilter, users, mirageActive, isMarketingRole]);
+  }, [tasks, feedbacks, events, interviews, teamFilter, users, mirageActive, isMarketingRole, currentUser]);
 
   // Group events by date key (YYYY-MM-DD)
   const eventByDate = useMemo(() => {

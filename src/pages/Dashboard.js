@@ -10,7 +10,7 @@ import { toast } from 'sonner';
 import { ResponsiveContainer, AreaChart, Area, XAxis, YAxis, Tooltip as RTooltip, CartesianGrid, BarChart, Bar, PieChart, Pie, Cell, LineChart, Line } from 'recharts';
 import { useApp } from '../context/AppContext';
 import { KpiCard, PageHeader, StatusBadge, TaskTypeBadge, SectionCard, EmptyState, ArcGaugeCard, NeumorphicMetricCard, CircularProgressRing } from '../components/common';
-import { ROLES, USERS, TECH_SUPPORT_TEAM, getInterviewTimingMeta, getSmartTseRecommendations, roleIsMarketing, getTseRealName, getTseCodeName, getTseId, sortTasksByInterviewPriority, isExternalRecord, formatDisplayTaskType, formatDisplayTaskTitle, formatInterviewText, resolveMarketingTeamId, resolveMarketingTeamName, doesRecordBelongToTeam } from '../data/mockData';
+import { ROLES, USERS, TECH_SUPPORT_TEAM, getInterviewTimingMeta, getSmartTseRecommendations, roleIsMarketing, getTseRealName, getTseCodeName, getTseId, sortTasksByInterviewPriority, isExternalRecord, formatDisplayTaskType, formatDisplayTaskTitle, formatInterviewText, resolveMarketingTeamId, resolveMarketingTeamName, doesRecordBelongToTeam, isTeCodeOnlyViewUser, getTseCodeOnlyLabel } from '../data/mockData';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '../components/ui/dialog';
 import { Input } from '../components/ui/input';
 import { Textarea } from '../components/ui/textarea';
@@ -89,6 +89,7 @@ const InterviewFunnel = ({ interviews = [], mirageActive = false }) => {
 
 export default function Dashboard() {
   const { currentRole, currentUser, tasks, rawTasks, visibleInterviews, interviews, users, feedbacks, slaTickets, updateSlaTicket, assignMarketingSr, reassignTask, candidateSagaEnabled } = useApp();
+  const teCodeOnly = isTeCodeOnlyViewUser(currentUser);
   const mirageActive = !candidateSagaEnabled;
   const navigate = useNavigate();
 
@@ -351,7 +352,7 @@ export default function Dashboard() {
                 <tbody className="divide-y divide-slate-100">
                   {myTasks.slice(0, 5).map((t) => {
                     const isDone = t.status === 'Done' || t.status === 'Completed';
-                    const tseDisplay = t.codeName || t.techPerson || (t.assigneeId ? 'Assigned' : 'Awaiting TM');
+                    const tseDisplay = teCodeOnly ? getTseCodeOnlyLabel(t.codeName || t.techPerson) : (t.codeName || t.techPerson || (t.assigneeId ? 'Assigned' : 'Awaiting TM'));
                     return (
                       <tr key={t.id} className="hover:bg-slate-50/70 transition-colors">
                         <td className="py-3 px-4">
@@ -737,7 +738,7 @@ export default function Dashboard() {
                         <div className="h-7 w-7 rounded-full bg-blue-100 dark:bg-blue-900/40 text-blue-700 dark:text-blue-300 text-xs font-bold flex items-center justify-center">
                           {initials}
                         </div>
-                        {u?.name || u?.codeName || 'TE'}
+                        {teCodeOnly ? getTseCodeOnlyLabel(u?.name || u?.codeName) : (u?.name || u?.codeName || 'TE')}
                       </td>
                       <td className="tabular-nums text-slate-700 dark:text-slate-300 font-medium">{a.length}</td>
                       <td className="tabular-nums text-emerald-600 dark:text-emerald-400 font-bold">{c}</td>
@@ -794,7 +795,7 @@ export default function Dashboard() {
                   <span className="px-2 py-0.5 rounded-full bg-white text-rose-700 text-[10px] font-black uppercase">Urgent SLA</span>
                 </div>
                 <div className="text-xs text-rose-100 mt-0.5">
-                  Candidate: <strong className="text-white">{urgentInterviews[0].candidateName}</strong> · TE: <strong className="text-white">{urgentInterviews[0].techPerson}</strong> · Time: <strong className="text-white">{getInterviewTimingMeta(urgentInterviews[0].interviewDateTime).estFormatted}</strong>
+                  Candidate: <strong className="text-white">{urgentInterviews[0].candidateName}</strong> · TE: <strong className="text-white">{teCodeOnly ? getTseCodeOnlyLabel(urgentInterviews[0].techPerson) : urgentInterviews[0].techPerson}</strong> · Time: <strong className="text-white">{getInterviewTimingMeta(urgentInterviews[0].interviewDateTime).estFormatted}</strong>
                 </div>
               </div>
             </div>
@@ -812,7 +813,7 @@ export default function Dashboard() {
             <div className="flex items-center gap-2.5 text-xs font-semibold">
               <Clock3 size={18} className="text-white shrink-0" />
               <span>
-                Elevated Priority: {mirageActive ? 'Mock Interview' : 'Interview'} starting within 60 mins for <strong>{elevatedInterviews[0].candidateName}</strong> (TE: {elevatedInterviews[0].techPerson}) at <strong>{getInterviewTimingMeta(elevatedInterviews[0].interviewDateTime).estFormatted}</strong>
+                Elevated Priority: {mirageActive ? 'Mock Interview' : 'Interview'} starting within 60 mins for <strong>{elevatedInterviews[0].candidateName}</strong> (TE: {teCodeOnly ? getTseCodeOnlyLabel(elevatedInterviews[0].techPerson) : elevatedInterviews[0].techPerson}) at <strong>{getInterviewTimingMeta(elevatedInterviews[0].interviewDateTime).estFormatted}</strong>
               </span>
             </div>
             <button onClick={() => navigate('/tasks')} className="px-3 py-1 rounded-lg bg-white text-amber-800 text-xs font-bold hover:bg-amber-50 shrink-0">
@@ -896,7 +897,7 @@ export default function Dashboard() {
                 >
                   <div className="flex items-center justify-between">
                     <div>
-                      <div className="text-sm font-bold text-slate-900 dark:text-white">{u.name}</div>
+                      <div className="text-sm font-bold text-slate-900 dark:text-white">{teCodeOnly ? getTseCodeOnlyLabel(u.name) : u.name}</div>
                       <div className="text-xs text-slate-500 dark:text-slate-400 font-mono">{u.empId || u.codeName}</div>
                     </div>
                     <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${loadBadgeColor}`}>
@@ -967,7 +968,7 @@ export default function Dashboard() {
                     const tseOfficialId = ticket.techSupportId?.startsWith('TSE-NB') 
                       ? ticket.techSupportId 
                       : (getTseId(ticket.tseCodeName || ticket.tseRealName || ticket.techPerson || ticket.techSupport, ticket) || 'TE-ID');
-                    const tseDisplayCodeName = getTseCodeName(ticket.tseCodeName || ticket.tseRealName || ticket.techPerson || ticket.techSupport) || 'TE';
+                    const tseDisplayCodeName = teCodeOnly ? tseOfficialId : (getTseCodeName(ticket.tseCodeName || ticket.tseRealName || ticket.techPerson || ticket.techSupport) || 'TE');
 
                     return (
                       <tr key={ticket.id} className="border-b border-slate-100 hover:bg-slate-50 transition-colors">
@@ -1097,7 +1098,7 @@ export default function Dashboard() {
                           <tr key={idx} className="border-b border-slate-100">
                             <td className="p-2 mono">{t.date || t.dueDate}</td>
                             {!mirageActive && <td className="p-2 font-semibold text-slate-800">{t.companyName}</td>}
-                            <td className="p-2 font-medium text-blue-700">{t.techPerson}</td>
+                            <td className="p-2 font-medium text-blue-700">{teCodeOnly ? getTseCodeOnlyLabel(t.techPerson) : t.techPerson}</td>
                             <td className="p-2">{formatDisplayTaskType(t.taskType || t.category, mirageActive)}</td>
                             <td className="p-2"><StatusBadge value={t.status} /></td>
                           </tr>
@@ -1174,9 +1175,9 @@ export default function Dashboard() {
                             <div className={`text-xs font-bold leading-tight ${
                               isUnassigned ? 'text-slate-500 italic' : 'text-slate-900 dark:text-white'
                             }`}>
-                              {codeName}
+                              {teCodeOnly ? getTseCodeOnlyLabel(codeName) : codeName}
                             </div>
-                            {realName && realName !== codeName && (
+                            {!teCodeOnly && realName && realName !== codeName && (
                               <div className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">
                                 ({realName})
                               </div>
@@ -1206,8 +1207,8 @@ export default function Dashboard() {
                             <SelectContent className="bg-white dark:bg-slate-900 border-slate-200 dark:border-white/10 text-slate-900 dark:text-white">
                               {users.filter(u => u.role === 'tse').map(u => (
                                 <SelectItem key={u.id} value={u.id} className="text-xs">
-                                  <span className="font-bold">{u.codeName || u.name}</span>
-                                  {u.name && u.codeName && u.name !== u.codeName && (
+                                  <span className="font-bold">{teCodeOnly ? getTseCodeOnlyLabel(u.codeName || u.name) : (u.codeName || u.name)}</span>
+                                  {!teCodeOnly && u.name && u.codeName && u.name !== u.codeName && (
                                     <span className="text-[10px] text-slate-400 ml-1">({u.name})</span>
                                   )}
                                 </SelectItem>

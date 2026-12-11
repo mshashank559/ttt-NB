@@ -848,6 +848,43 @@ export const getTseRealName = (nameOrId) => {
   return '';
 };
 
+// TE Code-Only View: specific Upper Management users (by email) see only official TSE IDs
+// (e.g. TSE-NB-003) — never code names, real names, or emails.
+export const TE_CODE_ONLY_VIEW_EMAILS = [
+  'rudra.p@netbounceplacement.com',
+  'shilp.p@netbounceplacement.com',
+];
+
+export const isTeCodeOnlyViewUser = (user) => {
+  if (!user) return false;
+  const email = String(user.email || '').toLowerCase().trim();
+  return email.length > 0 && TE_CODE_ONLY_VIEW_EMAILS.includes(email);
+};
+
+export const getTseCodeOnlyLabel = (nameOrId) => {
+  if (!nameOrId) return 'Unassigned';
+  const clean = String(nameOrId).trim();
+  if (!clean || clean === 'Unassigned' || clean === 'Code Name Unassigned') return 'Unassigned';
+  if (TSE_IDS[clean]) return TSE_IDS[clean];
+  const matching = TECH_SUPPORT_TEAM.find(t =>
+    t.id === clean ||
+    t.supportName.toLowerCase() === clean.toLowerCase() ||
+    t.employeeName.toLowerCase().includes(clean.toLowerCase())
+  );
+  if (matching) return matching.id;
+  const userMatch = (USERS || []).find(u =>
+    u.id === clean ||
+    u.empId === clean ||
+    u.tttNbId === clean ||
+    (u.name && u.name.toLowerCase() === clean.toLowerCase()) ||
+    (u.codeName && u.codeName.toLowerCase() === clean.toLowerCase())
+  );
+  if (userMatch && userMatch.role === 'tse') {
+    return userMatch.empId || userMatch.tttNbId || 'TSE-NB-XXX';
+  }
+  return 'TSE-NB-XXX';
+};
+
 export const TSM_IDS = {
   'Abhishek': 'TTT-NB-008',
   'Rohan Kapoor': 'TTT-NB-008',
