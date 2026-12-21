@@ -2,9 +2,10 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Search, Send, Paperclip, Smile, X, Check, CheckCheck, MessageSquare,
   Users, FileText, Download, Image as ImageIcon, Eye, Radio,
+  Plus, Trash2, UserPlus, UserMinus, Camera,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { getChatPeerLabel, canMonitorAllChats, roleIsMarketing } from '../data/mockData';
+import { getChatPeerLabel, getGroupMemberLabel, canMonitorAllChats, canManageGroups, roleIsMarketing } from '../data/mockData';
 import { DEFAULT_AVATAR } from '../data/avatars';
 
 const CHAT_ROLES = ['tse', 'tsm', 'marketing_sr', 'marketing_tl', 'management', 'upper_management', 'recruiter'];
@@ -126,6 +127,7 @@ export default function NBChats() {
   const { users, currentUser } = useApp();
   const currentUserId = String(currentUser?.id || currentUser?.email || '');
   const canMonitor = canMonitorAllChats(currentUser);
+  const canManage = canManageGroups(currentUser);
 
   const [tab, setTab] = useState('my');
   const [search, setSearch] = useState('');
@@ -140,7 +142,16 @@ export default function NBChats() {
   const [draft, setDraft] = useState('');
   const [emojiOpen, setEmojiOpen] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [groups, setGroups] = useState([]);
+  const [selectedGroupId, setSelectedGroupId] = useState(null);
+  const [groupMessages, setGroupMessages] = useState([]);
+  const [groupDraft, setGroupDraft] = useState('');
+  const [showCreateGroup, setShowCreateGroup] = useState(false);
+  const [newGroupName, setNewGroupName] = useState('');
+  const [newGroupMembers, setNewGroupMembers] = useState([]);
+  const [newMemberId, setNewMemberId] = useState('');
   const fileInputRef = useRef(null);
+  const groupPfpInputRef = useRef(null);
   const bottomRef = useRef(null);
   const typingSentRef = useRef(0);
 
@@ -151,6 +162,7 @@ export default function NBChats() {
   }, [users]);
 
   const peerLabel = useCallback((u) => getChatPeerLabel(currentUser, u), [currentUser]);
+  const groupLabel = useCallback((u) => getGroupMemberLabel(currentUser, u), [currentUser]);
 
   const isOnline = useCallback((userId) => {
     const p = presences[String(userId)];
@@ -194,7 +206,14 @@ export default function NBChats() {
     }
   }, [currentUserId, canMonitor]);
 
+  const refreshGroups = useCallback(() => {
+    if (!currentUserId) return;
+    fetch(`/api/chats/groups?userId=${encodeURIComponent(currentUserId)}&role=${encodeURIComponent(currentUser?.role || '')}`)
+      .then(r => r.json()).then(data => setGroups(Array.isArray(data) ? data : [])).catch(() => {});
+  }, [currentUserId, currentUser]);
+
   const activeConversationId = useMemo(() => {
+    if (tab === 'groups') return null;
     if (tab === 'monitor' && selectedMonitorConv) return selectedMonitorConv;
     if (selectedPeerId) return [currentUserId, String(selectedPeerId)].sort().join('__');
     return null;
@@ -208,17 +227,31 @@ export default function NBChats() {
     fetch(url).then(r => r.json()).then(data => setMessages(Array.isArray(data) ? data : [])).catch(() => {});
   }, [activeConversationId, tab, currentUserId, selectedPeerId]);
 
+  const selectedGroup = useMemo(
+    () => groups.find(g => g.id === selectedGroupId) || null,
+    [groups, selectedGroupId]
+  );
+
+  const refreshGroupMessages = useCallback(() => {
+    if (tab !== 'groups' || !selectedGroupId) return;
+    fetch(`/api/chats/groups/${encodeURIComponent(selectedGroupId)}/messages?userId=${encodeURIComponent(currentUserId)}&role=${encodeURIComponent(currentUser?.role || '')}`)
+      .then(r => r.json()).then(data => setGroupMessages(Array.isArray(data) ? data : [])).catch(() => {});
+  }, [tab, selectedGroupId, currentUserId, currentUser]);
+
   // Initial load + polling fallback
   useEffect(() => {
     refreshConversations();
     refreshPresences();
+    refreshGroups();
     const t = setInterval(() => {
       refreshConversations();
       refreshPresences();
       refreshMessages();
+      refreshGroups();
+      refreshGroupMessages();
     }, 15000);
     return () => clearInterval(t);
-  }, [refreshConversations, refreshPresences, refreshMessages]);
+  }, [refreshConversations, refreshPresences, refreshMessages, refreshGroups, refreshGroupMessages]);
 
   // Realtime via existing SSE stream
   useEffect(() => {
@@ -236,11 +269,13 @@ export default function NBChats() {
           refreshConversations();
           refreshPresences();
           refreshMessages();
+          refreshGroups();
+          refreshGroupMessages();
         }
       } catch (err) { /* ignore */ }
     };
     return () => es.close();
-  }, [refreshConversations, refreshPresences, refreshMessages]);
+  }, [refreshConversations, refreshPresences, refreshMessages, refreshGroups, refreshGroupMessages]);
 
   // Load messages + mark read on open
   useEffect(() => {
@@ -262,7 +297,7 @@ export default function NBChats() {
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages.length, selectedPeerId, selectedMonitorConv]);
+  }, [messages.length, groupMessages.length, selectedPeerId, selectedMonitorConv, selectedGroupId]);
 
   // Contacts with filters
   const contacts = useMemo(() => {
@@ -367,7 +402,142 @@ export default function NBChats() {
 
   const sharedFiles = useMemo(() => messages.filter(m => m.kind === 'file'), [messages]);
 
+  // ---- Group chat actions ----
+  const groupQuery = `userId=${encodeURIComponent(currentUserId)}&role=${encodeURIComponent(currentUser?.role || '')}`;
+
+  const openGroup = (g) => {
+    setTab('groups');
+    setSelectedGroupId(g.id);
+    setSelectedPeerId(null);
+    setSelectedMonitorConv(null);
+    setGroupDraft('');
+  };
+
+  const sendGroupMessage = async () => {
+    const text = groupDraft.trim();
+    if (!text || !selectedGroup) return;
+    setGroupDraft('');
+    try {
+      const res = await fetch(`/api/chats/groups/${selectedGroup.id}/messages`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ senderId: currentUserId, text }),
+      });
+      if (!res.ok) throw new Error('send failed');
+      refreshGroupMessages();
+    } catch (e) {
+      setGroupDraft(text);
+    }
+  };
+
+  const toggleNewGroupMember = (id) => {
+    setNewGroupMembers(prev => prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]);
+  };
+
+  const createGroup = async () => {
+    if (!newGroupName.trim()) return;
+    try {
+      const res = await fetch(`/api/chats/groups?${groupQuery}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: newGroupName.trim(), memberIds: newGroupMembers }),
+      });
+      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || 'Create failed');
+      setShowCreateGroup(false);
+      setNewGroupName('');
+      setNewGroupMembers([]);
+      refreshGroups();
+    } catch (e) {
+      alert(e.message || 'Could not create group');
+    }
+  };
+
+  const uploadGroupPfp = async (file) => {
+    if (!file || !selectedGroup) return;
+    const form = new FormData();
+    form.append('file', file);
+    try {
+      const res = await fetch(`/api/chats/groups/${selectedGroup.id}/pfp?${groupQuery}`, { method: 'POST', body: form });
+      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || 'Upload failed');
+      refreshGroups();
+    } catch (e) {
+      alert(e.message || 'PFP upload failed');
+    } finally {
+      if (groupPfpInputRef.current) groupPfpInputRef.current.value = '';
+    }
+  };
+
+  const addGroupMember = async () => {
+    if (!newMemberId || !selectedGroup) return;
+    const res = await fetch(`/api/chats/groups/${selectedGroup.id}/members?${groupQuery}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ memberId: newMemberId }),
+    });
+    if (res.ok) {
+      setNewMemberId('');
+      refreshGroups();
+    }
+  };
+
+  const removeGroupMember = async (memberId) => {
+    if (!selectedGroup) return;
+    const res = await fetch(`/api/chats/groups/${selectedGroup.id}/members/${encodeURIComponent(memberId)}?${groupQuery}`, { method: 'DELETE' });
+    if (res.ok) refreshGroups();
+  };
+
+  const deleteGroup = async () => {
+    if (!selectedGroup) return;
+    if (!window.confirm(`Delete group "${selectedGroup.name}" and all its messages?`)) return;
+    const res = await fetch(`/api/chats/groups/${selectedGroup.id}?${groupQuery}`, { method: 'DELETE' });
+    if (res.ok) {
+      setSelectedGroupId(null);
+      setGroupMessages([]);
+      refreshGroups();
+    }
+  };
+
   const renderConversationList = () => {
+    if (tab === 'groups') {
+      return (
+        <div className="flex-1 overflow-y-auto">
+          {canManage && (
+            <div className="p-2 border-b border-slate-100">
+              <button
+                onClick={() => setShowCreateGroup(true)}
+                className="w-full flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-[#1416c1] text-white text-xs font-bold hover:bg-blue-800"
+              >
+                <Plus size={14} /> Create Group
+              </button>
+            </div>
+          )}
+          {groups.length === 0 && (
+            <div className="p-6 text-center text-xs text-slate-400 italic">No groups yet.</div>
+          )}
+          {groups.map(g => (
+            <button
+              key={g.id}
+              onClick={() => openGroup(g)}
+              className={`w-full text-left px-3 py-2.5 flex items-center gap-2.5 border-b border-slate-100 hover:bg-slate-50 ${
+                selectedGroupId === g.id ? 'bg-blue-50' : 'bg-white'
+              }`}
+            >
+              {g.pfpPath ? (
+                <img src={g.pfpPath} alt={g.name} className="h-9 w-9 rounded-full object-cover border border-slate-200 shrink-0" />
+              ) : (
+                <div className="h-9 w-9 rounded-full bg-blue-50 border border-blue-200 text-[#1416c1] flex items-center justify-center shrink-0">
+                  <Users size={15} />
+                </div>
+              )}
+              <div className="min-w-0 flex-1">
+                <div className="text-xs font-bold text-slate-900 truncate">{g.name}</div>
+                <div className="text-[11px] text-slate-500">{g.memberCount} members</div>
+              </div>
+            </button>
+          ))}
+        </div>
+      );
+    }
     if (tab === 'monitor') {
       return (
         <div className="flex-1 overflow-y-auto">
@@ -452,22 +622,28 @@ export default function NBChats() {
           </h1>
           <p className="text-xs text-slate-500 mt-0.5">Internal live chat — messages, files & emojis</p>
         </div>
-        {canMonitor && (
-          <div className="flex rounded-lg border border-slate-300 bg-white p-0.5 text-xs font-semibold">
-            <button
-              onClick={() => { setTab('my'); setSelectedMonitorConv(null); }}
-              className={`px-3 py-1.5 rounded-md ${tab === 'my' ? 'bg-[#1416c1] text-white' : 'text-slate-600'}`}
-            >
-              My Chats
-            </button>
+        <div className="flex rounded-lg border border-slate-300 bg-white p-0.5 text-xs font-semibold">
+          <button
+            onClick={() => { setTab('my'); setSelectedMonitorConv(null); }}
+            className={`px-3 py-1.5 rounded-md ${tab === 'my' ? 'bg-[#1416c1] text-white' : 'text-slate-600'}`}
+          >
+            My Chats
+          </button>
+          <button
+            onClick={() => { setTab('groups'); setSelectedPeerId(null); setSelectedMonitorConv(null); }}
+            className={`px-3 py-1.5 rounded-md flex items-center gap-1 ${tab === 'groups' ? 'bg-[#1416c1] text-white' : 'text-slate-600'}`}
+          >
+            <Users size={13} /> Groups
+          </button>
+          {canMonitor && (
             <button
               onClick={() => { setTab('monitor'); setSelectedPeerId(null); }}
               className={`px-3 py-1.5 rounded-md flex items-center gap-1 ${tab === 'monitor' ? 'bg-[#1416c1] text-white' : 'text-slate-600'}`}
             >
               <Eye size={13} /> All Chats Live
             </button>
-          </div>
-        )}
+          )}
+        </div>
       </div>
 
       <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[300px_1fr_260px] gap-4">
@@ -505,7 +681,65 @@ export default function NBChats() {
 
         {/* Center: chat window */}
         <div className="bg-slate-100 border border-slate-200 rounded-2xl flex flex-col min-h-0 overflow-hidden">
-          {activeConversationId ? (
+          {tab === 'groups' && selectedGroup ? (
+            <>
+              <div className="px-4 py-3 bg-white border-b border-slate-200 flex items-center gap-3">
+                {selectedGroup.pfpPath ? (
+                  <img src={selectedGroup.pfpPath} alt={selectedGroup.name} className="h-10 w-10 rounded-full object-cover border border-slate-200" />
+                ) : (
+                  <div className="h-10 w-10 rounded-full bg-blue-50 border border-blue-200 text-[#1416c1] flex items-center justify-center">
+                    <Users size={17} />
+                  </div>
+                )}
+                <div className="min-w-0">
+                  <div className="text-sm font-bold text-slate-900 truncate">{selectedGroup.name}</div>
+                  <div className="text-[11px] text-slate-500">Group · {selectedGroup.memberCount} members</div>
+                </div>
+              </div>
+
+              <div className="flex-1 overflow-y-auto p-4">
+                {groupMessages.length === 0 && (
+                  <div className="h-full flex items-center justify-center text-xs text-slate-400 italic">
+                    No messages yet — start the group chat!
+                  </div>
+                )}
+                {groupMessages.map(m => {
+                  const mine = String(m.senderId) === currentUserId;
+                  const sender = userById[String(m.senderId)];
+                  return (
+                    <MessageBubble
+                      key={m.id}
+                      msg={m}
+                      mine={mine}
+                      showSender
+                      senderLabel={sender ? groupLabel(sender) : String(m.senderId)}
+                    />
+                  );
+                })}
+                <div ref={bottomRef} />
+              </div>
+
+              <div className="p-3 bg-white border-t border-slate-200">
+                <div className="flex items-center gap-2">
+                  <input
+                    value={groupDraft}
+                    onChange={e => setGroupDraft(e.target.value)}
+                    onKeyDown={e => { if (e.key === 'Enter') sendGroupMessage(); }}
+                    placeholder="Message group..."
+                    className="flex-1 px-3 py-2.5 text-sm rounded-full border border-slate-300 bg-slate-50 focus:bg-white focus:outline-none focus:border-[#1416c1]"
+                  />
+                  <button
+                    onClick={sendGroupMessage}
+                    disabled={!groupDraft.trim()}
+                    className="h-10 w-10 rounded-full bg-[#1416c1] text-white flex items-center justify-center hover:bg-blue-800 disabled:opacity-40"
+                    title="Send"
+                  >
+                    <Send size={17} />
+                  </button>
+                </div>
+              </div>
+            </>
+          ) : activeConversationId ? (
             <>
               <div className="px-4 py-3 bg-white border-b border-slate-200 flex items-center gap-3">
                 {tab === 'my' && selectedPeer ? (
@@ -666,13 +900,154 @@ export default function NBChats() {
                 </div>
               </div>
             </>
+          ) : tab === 'groups' && selectedGroup ? (
+            <>
+              <div className="p-4 border-b border-slate-200 flex flex-col items-center text-center">
+                <div className="relative">
+                  {selectedGroup.pfpPath ? (
+                    <img src={selectedGroup.pfpPath} alt={selectedGroup.name} className="h-16 w-16 rounded-full object-cover border border-slate-200" />
+                  ) : (
+                    <div className="h-16 w-16 rounded-full bg-blue-50 border border-blue-200 text-[#1416c1] flex items-center justify-center">
+                      <Users size={24} />
+                    </div>
+                  )}
+                  {canManage && (
+                    <>
+                      <input
+                        ref={groupPfpInputRef}
+                        type="file"
+                        accept=".jpg,.jpeg,.png"
+                        className="hidden"
+                        onChange={e => uploadGroupPfp(e.target.files?.[0])}
+                      />
+                      <button
+                        onClick={() => groupPfpInputRef.current?.click()}
+                        className="absolute bottom-0 right-0 h-6 w-6 rounded-full bg-[#1416c1] text-white flex items-center justify-center hover:bg-blue-800"
+                        title="Set group PFP (JPG/PNG)"
+                      >
+                        <Camera size={12} />
+                      </button>
+                    </>
+                  )}
+                </div>
+                <div className="mt-2 text-sm font-bold text-slate-900">{selectedGroup.name}</div>
+                <div className="text-[11px] text-slate-500 mt-0.5">{selectedGroup.memberCount} members</div>
+              </div>
+              <div className="flex-1 overflow-y-auto p-3">
+                <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-2">Members</div>
+                <div className="space-y-2">
+                  {selectedGroup.members.map(mid => {
+                    const m = userById[String(mid)];
+                    return (
+                      <div key={mid} className="flex items-center gap-2 p-2 rounded-lg border border-slate-200">
+                        <Avatar user={m || { name: mid }} size="h-8 w-8" />
+                        <span className="min-w-0 flex-1 text-[11px] font-medium text-slate-700 truncate">
+                          {m ? groupLabel(m) : mid}
+                        </span>
+                        {canManage && (
+                          <button
+                            onClick={() => removeGroupMember(mid)}
+                            className="text-slate-400 hover:text-red-500 shrink-0"
+                            title="Remove member"
+                          >
+                            <UserMinus size={14} />
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+                {canManage && (
+                  <div className="mt-3 space-y-2">
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Add Member</div>
+                    <div className="flex gap-2">
+                      <select
+                        value={newMemberId}
+                        onChange={e => setNewMemberId(e.target.value)}
+                        className="flex-1 text-[11px] rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-slate-700"
+                      >
+                        <option value="">Select user...</option>
+                        {(users || [])
+                          .filter(u => u && !selectedGroup.members.map(String).includes(String(u.id)) && CHAT_ROLES.includes(u.role))
+                          .map(u => (
+                            <option key={u.id} value={u.id}>{groupLabel(u)}</option>
+                          ))}
+                      </select>
+                      <button
+                        onClick={addGroupMember}
+                        disabled={!newMemberId}
+                        className="px-2.5 rounded-lg bg-[#1416c1] text-white hover:bg-blue-800 disabled:opacity-40"
+                        title="Add member"
+                      >
+                        <UserPlus size={14} />
+                      </button>
+                    </div>
+                    <button
+                      onClick={deleteGroup}
+                      className="w-full flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg border border-red-200 text-red-600 text-xs font-bold hover:bg-red-50"
+                    >
+                      <Trash2 size={13} /> Delete Group
+                    </button>
+                  </div>
+                )}
+              </div>
+            </>
           ) : (
             <div className="p-4 text-xs text-slate-400 italic">
-              {tab === 'monitor' ? 'Select a live conversation to monitor.' : 'Select a contact to view details.'}
+              {tab === 'monitor' ? 'Select a live conversation to monitor.' : tab === 'groups' ? 'Select a group to view details.' : 'Select a contact to view details.'}
             </div>
           )}
         </div>
       </div>
+      {showCreateGroup && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+          <div className="bg-white rounded-2xl shadow-xl w-full max-w-md p-5">
+            <div className="flex items-center justify-between mb-3">
+              <h2 className="text-sm font-extrabold text-slate-900">Create Group</h2>
+              <button onClick={() => setShowCreateGroup(false)} className="text-slate-400 hover:text-slate-600">
+                <X size={18} />
+              </button>
+            </div>
+            <input
+              value={newGroupName}
+              onChange={e => setNewGroupName(e.target.value)}
+              placeholder="Group name"
+              className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 mb-3 focus:outline-none focus:border-[#1416c1]"
+            />
+            <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-2">Members</div>
+            <div className="max-h-56 overflow-y-auto space-y-1 mb-4 border border-slate-200 rounded-lg p-2">
+              {(users || [])
+                .filter(u => u && String(u.id) !== currentUserId && CHAT_ROLES.includes(u.role))
+                .map(u => (
+                  <label key={u.id} className="flex items-center gap-2 p-1.5 rounded hover:bg-slate-50 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={newGroupMembers.includes(String(u.id))}
+                      onChange={() => toggleNewGroupMember(String(u.id))}
+                      className="accent-[#1416c1]"
+                    />
+                    <span className="text-xs text-slate-700 truncate">{groupLabel(u)}</span>
+                  </label>
+                ))}
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                onClick={() => setShowCreateGroup(false)}
+                className="px-4 py-2 text-xs font-bold text-slate-600 hover:bg-slate-100 rounded-lg"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={createGroup}
+                disabled={!newGroupName.trim()}
+                className="px-4 py-2 text-xs font-bold bg-[#1416c1] text-white rounded-lg hover:bg-blue-800 disabled:opacity-40"
+              >
+                Create
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

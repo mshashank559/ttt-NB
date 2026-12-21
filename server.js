@@ -2681,6 +2681,7 @@ app.get('/api/mirage/audit-logs', requireMirageSession, async (req, res) => {
 // -------------------------------------------------------------
 const ChatMessageSchema = new mongoose.Schema({
   conversationId: { type: String, required: true, index: true },
+  groupId: { type: String, index: true },
   senderId: { type: String, required: true },
   receiverId: { type: String, required: true },
   kind: { type: String, enum: ['text', 'file'], default: 'text' },
@@ -2726,6 +2727,7 @@ const chatUpload = multer({
 const cleanChatMessage = (m) => ({
   id: String(m._id),
   conversationId: m.conversationId,
+  groupId: m.groupId || '',
   senderId: m.senderId,
   receiverId: m.receiverId,
   kind: m.kind,
@@ -2866,7 +2868,7 @@ app.get('/api/chats/conversations', async (req, res) => {
   try {
     const userId = String(req.query.userId || '');
     if (!userId) return res.status(400).json({ error: 'userId required' });
-    const messages = await ChatMessage.find({ $or: [{ senderId: userId }, { receiverId: userId }] })
+    const messages = await ChatMessage.find({ groupId: { $exists: false }, $or: [{ senderId: userId }, { receiverId: userId }] })
       .sort({ createdAt: -1 }).limit(1000).lean();
     const byConv = new Map();
     messages.forEach(m => {
@@ -2889,7 +2891,7 @@ app.get('/api/chats/conversations', async (req, res) => {
 // Live monitor: ALL conversations (for management / upper management / marketing TL)
 app.get('/api/chats/monitor', async (req, res) => {
   try {
-    const messages = await ChatMessage.find().sort({ createdAt: -1 }).limit(2000).lean();
+    const messages = await ChatMessage.find({ groupId: { $exists: false } }).sort({ createdAt: -1 }).limit(2000).lean();
     const byConv = new Map();
     messages.forEach(m => {
       if (!byConv.has(m.conversationId)) byConv.set(m.conversationId, m);
@@ -2915,6 +2917,197 @@ app.get('/api/chats/monitor/:conversationId', async (req, res) => {
     if (!conversationId.includes('__')) return res.status(400).json({ error: 'invalid conversationId' });
     const messages = await ChatMessage.find({ conversationId }).sort({ createdAt: 1 }).limit(500).lean();
     res.json(messages.map(cleanChatMessage));
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// -------------------------------------------------------------
+// NBChats Groups — Management-created group chats
+// Group messages live in ChatMessage with groupId set;
+// 1-on-1 messages have no groupId field.
+// -------------------------------------------------------------
+const ChatGroupSchema = new mongoose.Schema({
+  name: { type: String, required: true, trim: true, maxlength: 120 },
+  pfpPath: { type: String, default: '' },
+  createdById: { type: String, required: true },
+  members: { type: [String], default: [] },
+}, { timestamps: true });
+
+const ChatGroup = mongoose.model('ChatGroup', ChatGroupSchema);
+
+const groupConversationId = (groupId) => `group__${groupId}`;
+const canManageGroups = (user) => !!user && ['management', 'upper_management'].includes(user.role);
+
+const requireGroupManager = async (req, res, next) => {
+  try {
+    const { effectiveUser } = await resolveRequesterContext(req);
+    if (!canManageGroups(effectiveUser)) {
+      return res.status(403).json({ error: 'Only Management / Upper Management can manage groups' });
+    }
+    req.groupManager = effectiveUser;
+    next();
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+};
+
+const cleanChatGroup = (g) => ({
+  id: String(g._id),
+  name: g.name,
+  pfpPath: g.pfpPath || '',
+  createdById: g.createdById,
+  members: (g.members || []).map(String),
+  memberCount: (g.members || []).length,
+  createdAt: g.createdAt,
+  updatedAt: g.updatedAt,
+});
+
+// List groups: managers see all, others see only groups they belong to
+app.get('/api/chats/groups', async (req, res) => {
+  try {
+    const { effectiveUser } = await resolveRequesterContext(req);
+    const filter = canManageGroups(effectiveUser)
+      ? {}
+      : { members: String(req.query.userId || '') };
+    const groups = await ChatGroup.find(filter).sort({ updatedAt: -1 }).lean();
+    res.json(groups.map(cleanChatGroup));
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Create group (Management / Upper Management only)
+app.post('/api/chats/groups', requireGroupManager, async (req, res) => {
+  try {
+    const { name, memberIds } = req.body || {};
+    if (!String(name || '').trim()) return res.status(400).json({ error: 'Group name required' });
+    const creatorId = String(req.groupManager.id || req.groupManager._id || '');
+    const members = [...new Set(
+      [creatorId, ...(Array.isArray(memberIds) ? memberIds.map(String) : [])].filter(Boolean)
+    )];
+    const group = await ChatGroup.create({
+      name: String(name).trim().slice(0, 120),
+      createdById: creatorId,
+      members,
+    });
+    broadcastRealtime('CHAT_GROUPS', { action: 'created', groupId: String(group._id) });
+    res.json(cleanChatGroup(group));
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Set group profile picture (JPG/PNG only)
+app.post('/api/chats/groups/:id/pfp', requireGroupManager, chatUpload.single('file'), async (req, res) => {
+  try {
+    if (!req.file) return res.status(400).json({ error: 'file required' });
+    const ext = path.extname(req.file.originalname).toLowerCase();
+    if (!['.jpg', '.jpeg', '.png'].includes(ext)) {
+      fs.unlink(req.file.path, () => {});
+      return res.status(400).json({ error: 'Only JPG/PNG images allowed for group profile picture' });
+    }
+    const group = await ChatGroup.findById(req.params.id);
+    if (!group) {
+      fs.unlink(req.file.path, () => {});
+      return res.status(404).json({ error: 'Group not found' });
+    }
+    group.pfpPath = `/api/chat-files/${req.file.filename}`;
+    await group.save();
+    broadcastRealtime('CHAT_GROUPS', { action: 'updated', groupId: String(group._id) });
+    res.json({ success: true, pfpPath: group.pfpPath });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Add member
+app.post('/api/chats/groups/:id/members', requireGroupManager, async (req, res) => {
+  try {
+    const { memberId } = req.body || {};
+    if (!memberId) return res.status(400).json({ error: 'memberId required' });
+    const group = await ChatGroup.findById(req.params.id);
+    if (!group) return res.status(404).json({ error: 'Group not found' });
+    await ChatGroup.updateOne({ _id: group._id }, { $addToSet: { members: String(memberId) } });
+    broadcastRealtime('CHAT_GROUPS', { action: 'updated', groupId: String(group._id) });
+    res.json({ success: true });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Remove member
+app.delete('/api/chats/groups/:id/members/:memberId', requireGroupManager, async (req, res) => {
+  try {
+    const group = await ChatGroup.findById(req.params.id);
+    if (!group) return res.status(404).json({ error: 'Group not found' });
+    await ChatGroup.updateOne({ _id: group._id }, { $pull: { members: String(req.params.memberId) } });
+    broadcastRealtime('CHAT_GROUPS', { action: 'updated', groupId: String(group._id) });
+    res.json({ success: true });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Delete group + its messages
+app.delete('/api/chats/groups/:id', requireGroupManager, async (req, res) => {
+  try {
+    const group = await ChatGroup.findById(req.params.id);
+    if (!group) return res.status(404).json({ error: 'Group not found' });
+    await ChatMessage.deleteMany({ groupId: String(group._id) });
+    await ChatGroup.deleteOne({ _id: group._id });
+    broadcastRealtime('CHAT_GROUPS', { action: 'deleted', groupId: String(group._id) });
+    res.json({ success: true });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Group messages (members only; managers can view any group)
+app.get('/api/chats/groups/:id/messages', async (req, res) => {
+  try {
+    const userId = String(req.query.userId || '');
+    const group = await ChatGroup.findById(req.params.id).lean();
+    if (!group) return res.status(404).json({ error: 'Group not found' });
+    const { effectiveUser } = await resolveRequesterContext(req);
+    const isMember = (group.members || []).map(String).includes(userId);
+    if (!isMember && !canManageGroups(effectiveUser)) {
+      return res.status(403).json({ error: 'Not a group member' });
+    }
+    const messages = await ChatMessage.find({ groupId: String(group._id) }).sort({ createdAt: 1 }).limit(500).lean();
+    res.json(messages.map(cleanChatMessage));
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Send group text message (members only)
+app.post('/api/chats/groups/:id/messages', async (req, res) => {
+  try {
+    const { senderId, text } = req.body || {};
+    if (!senderId || !String(text || '').trim()) {
+      return res.status(400).json({ error: 'senderId and text required' });
+    }
+    const group = await ChatGroup.findById(req.params.id);
+    if (!group) return res.status(404).json({ error: 'Group not found' });
+    if (!(group.members || []).map(String).includes(String(senderId))) {
+      return res.status(403).json({ error: 'Not a group member' });
+    }
+    const message = await ChatMessage.create({
+      conversationId: groupConversationId(group._id),
+      groupId: String(group._id),
+      senderId: String(senderId),
+      receiverId: String(group._id),
+      kind: 'text',
+      text: String(text).trim().slice(0, 4000),
+      readBy: [String(senderId)],
+    });
+    broadcastRealtime('CHAT_MESSAGE', {
+      conversationId: message.conversationId,
+      groupId: String(group._id),
+      senderId: message.senderId,
+    });
+    res.json(cleanChatMessage(message));
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
