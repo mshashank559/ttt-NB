@@ -15,6 +15,7 @@ import Team from './pages/Team';
 import { Reports, Users as UsersPage, Settings, Profile, Preferences } from './pages/MiscPages';
 import CandidateSaga from './pages/CandidateSaga';
 import FeedbackPage from './pages/FeedbackPage';
+import NBChats from './pages/NBChats';
 import MiragePage from './pages/MiragePage';
 import { permissionsByRole } from './data/mockData';
 import './App.css';
@@ -67,6 +68,7 @@ function App() {
             <Route path="/interviews" element={<Shell module="interviews"><Interviews /></Shell>} />
             <Route path="/calendar" element={<Shell module="calendar"><CalendarPage /></Shell>} />
             <Route path="/feedback" element={<Shell module="feedback"><FeedbackPage /></Shell>} />
+            <Route path="/chats" element={<Shell module="chats"><NBChats /></Shell>} />
             <Route path="/analytics" element={<Shell module="analytics"><Analytics /></Shell>} />
             <Route path="/notifications" element={<Shell module="notifications"><Notifications /></Shell>} />
             <Route path="/team" element={<Shell module="team"><Team /></Shell>} />

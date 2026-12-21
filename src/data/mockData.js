@@ -630,13 +630,13 @@ export const INITIAL_NOTIFICATIONS = [];
 export const INITIAL_EVENTS = [];
 
 export const permissionsByRole = {
-  upper_management: ['dashboard', 'tasks', 'interviews', 'calendar', 'feedback', 'analytics', 'reports', 'notifications', 'profile'],
-  management: ['dashboard', 'tasks', 'interviews', 'calendar', 'feedback', 'analytics', 'notifications', 'team', 'reports', 'users', 'settings', 'profile'],
-  tsm: ['dashboard', 'tasks', 'interviews', 'calendar', 'feedback', 'analytics', 'notifications', 'team', 'users', 'profile'],
-  tse: ['dashboard', 'tasks', 'calendar', 'notifications', 'profile'],
-  marketing_tl: ['dashboard', 'tasks', 'interviews', 'calendar', 'feedback', 'reports', 'notifications', 'profile'],
-  marketing_sr: ['dashboard', 'tasks', 'interviews', 'calendar', 'feedback', 'notifications', 'profile'],
-  recruiter: ['dashboard', 'tasks', 'interviews', 'calendar', 'notifications', 'profile'],
+  upper_management: ['dashboard', 'tasks', 'interviews', 'calendar', 'feedback', 'analytics', 'reports', 'notifications', 'profile', 'chats'],
+  management: ['dashboard', 'tasks', 'interviews', 'calendar', 'feedback', 'analytics', 'notifications', 'team', 'reports', 'users', 'settings', 'profile', 'chats'],
+  tsm: ['dashboard', 'tasks', 'interviews', 'calendar', 'feedback', 'analytics', 'notifications', 'team', 'users', 'profile', 'chats'],
+  tse: ['dashboard', 'tasks', 'calendar', 'notifications', 'profile', 'chats'],
+  marketing_tl: ['dashboard', 'tasks', 'interviews', 'calendar', 'feedback', 'reports', 'notifications', 'profile', 'chats'],
+  marketing_sr: ['dashboard', 'tasks', 'interviews', 'calendar', 'feedback', 'notifications', 'profile', 'chats'],
+  recruiter: ['dashboard', 'tasks', 'interviews', 'calendar', 'notifications', 'profile', 'chats'],
   external_user: ['dashboard', 'tasks', 'feedback', 'notifications', 'profile'],
 };
 
@@ -883,6 +883,38 @@ export const getTseCodeOnlyLabel = (nameOrId) => {
     return userMatch.empId || userMatch.tttNbId || 'TSE-NB-XXX';
   }
   return 'TSE-NB-XXX';
+};
+
+// -------------------------------------------------------------
+// NBChats identity privacy
+// - Management / Upper Management (except Rudra & Shilp) & TSM: full view (real name)
+// - TSE: sees SR names; other TSE/TSM shown by code name only
+// - SR / Marketing TL / Rudra / Shilp: TSE & TSM shown by official code only
+// -------------------------------------------------------------
+export const CHAT_CODE_ONLY_EMAILS = ['rudra.p@netbounceplacement.com', 'shilp.p@netbounceplacement.com'];
+
+export const canMonitorAllChats = (user) =>
+  !!user && ['management', 'upper_management', 'marketing_tl'].includes(user.role);
+
+export const getChatPeerLabel = (viewer, peer) => {
+  if (!peer) return '';
+  if (!viewer) return peer.name || peer.codeName || '';
+  const viewerEmail = String(viewer.email || '').toLowerCase();
+  const viewerRole = viewer.role;
+  const isTsPeer = peer.role === 'tse' || peer.role === 'tsm';
+
+  const fullView = ['management', 'upper_management', 'tsm'].includes(viewerRole) &&
+    !CHAT_CODE_ONLY_EMAILS.includes(viewerEmail);
+  if (fullView) return peer.name || peer.codeName || '';
+
+  if (viewerRole === 'tse') {
+    if (isTsPeer) return peer.codeName || getTseCodeOnlyLabel(peer.name || peer.empId || peer.tttNbId);
+    return peer.name || peer.codeName || '';
+  }
+
+  // SR, recruiter, marketing_tl, Rudra, Shilp
+  if (isTsPeer) return getTseCodeOnlyLabel(peer.name || peer.codeName || peer.empId || peer.tttNbId);
+  return peer.name || peer.codeName || '';
 };
 
 export const TSM_IDS = {

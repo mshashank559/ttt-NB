@@ -4,7 +4,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import {
   LayoutDashboard, ClipboardList, UserRoundCheck, CalendarRange, LineChart, Bell,
   Users, FileBarChart, Settings as SettingsIcon, UserCircle, Sliders, LogOut, Search,
-  ChevronLeft, PanelLeft, Menu, X, Boxes, MessageSquareQuote,
+  ChevronLeft, PanelLeft, Menu, X, Boxes, MessageSquareQuote, MessagesSquare,
   Sparkles, ChevronDown, UserPlus, ShieldCheck,
 } from 'lucide-react';
 import AvatarPickerModal from './AvatarPickerModal';
@@ -28,6 +28,7 @@ const NAV_SECTIONS = [
     items: [
       { key: 'dashboard', label: 'Dashboard', to: '/dashboard', icon: LayoutDashboard },
       { key: 'tasks', label: 'Tasks', to: '/tasks', icon: ClipboardList },
+      { key: 'chats', label: 'NBChats', to: '/chats', icon: MessagesSquare },
       { key: 'interviews', label: 'Interviews', to: '/interviews', icon: UserRoundCheck },
       { key: 'calendar', label: 'Calendar', to: '/calendar', icon: CalendarRange },
       { key: 'feedback', label: 'Feedback', to: '/feedback', icon: MessageSquareQuote },
@@ -56,6 +57,7 @@ const NAV_SECTIONS = [
 const breadcrumbMap = {
   '/dashboard': 'Dashboard',
   '/tasks': 'Tasks',
+  '/chats': 'NBChats',
   '/interviews': 'Interviews',
   '/calendar': 'Calendar',
   '/feedback': 'Feedback',

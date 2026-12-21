@@ -2676,6 +2676,250 @@ app.get('/api/mirage/audit-logs', requireMirageSession, async (req, res) => {
   }
 });
 
+// -------------------------------------------------------------
+// NBChats — In-App Chat (messages in MongoDB, files on disk)
+// -------------------------------------------------------------
+const ChatMessageSchema = new mongoose.Schema({
+  conversationId: { type: String, required: true, index: true },
+  senderId: { type: String, required: true },
+  receiverId: { type: String, required: true },
+  kind: { type: String, enum: ['text', 'file'], default: 'text' },
+  text: { type: String, default: '' },
+  fileName: { type: String, default: '' },
+  filePath: { type: String, default: '' },
+  fileSize: { type: Number, default: 0 },
+  fileMime: { type: String, default: '' },
+  readBy: { type: [String], default: [] },
+}, { timestamps: true });
+
+const ChatPresenceSchema = new mongoose.Schema({
+  userId: { type: String, required: true, unique: true },
+  lastSeen: { type: Date, default: Date.now },
+  typingWith: { type: String, default: '' },
+}, { timestamps: true });
+
+const ChatMessage = mongoose.model('ChatMessage', ChatMessageSchema);
+const ChatPresence = mongoose.model('ChatPresence', ChatPresenceSchema);
+
+const chatConversationId = (a, b) => [String(a), String(b)].sort().join('__');
+
+// Chat-only uploads: images, docs, slides (NO video). 10MB per file.
+const chatStorage = multer.diskStorage({
+  destination: (req, file, cb) => cb(null, UPLOADS_DIR),
+  filename: (req, file, cb) => {
+    const ext = path.extname(file.originalname);
+    const baseName = path.basename(file.originalname, ext).replace(/[^a-zA-Z0-9_-]/g, '_');
+    cb(null, `chat-${Date.now()}-${Math.random().toString(36).substring(2, 8)}-${baseName}${ext}`);
+  },
+});
+const chatUpload = multer({
+  storage: chatStorage,
+  limits: { fileSize: 10 * 1024 * 1024, files: 1 },
+  fileFilter: (req, file, cb) => {
+    const ext = path.extname(file.originalname).toLowerCase();
+    const allowedExts = ['.jpg', '.jpeg', '.png', '.pdf', '.doc', '.docx', '.xls', '.xlsx', '.ppt', '.pptx', '.csv', '.txt'];
+    if (allowedExts.includes(ext)) return cb(null, true);
+    cb(new Error('File type not allowed for chat. Supported: JPG, PNG, PDF, DOC/DOCX, XLS/XLSX, PPT/PPTX, CSV, TXT.'));
+  },
+});
+
+const cleanChatMessage = (m) => ({
+  id: String(m._id),
+  conversationId: m.conversationId,
+  senderId: m.senderId,
+  receiverId: m.receiverId,
+  kind: m.kind,
+  text: m.text,
+  fileName: m.fileName,
+  filePath: m.filePath,
+  fileSize: m.fileSize,
+  fileMime: m.fileMime,
+  readBy: m.readBy || [],
+  createdAt: m.createdAt,
+});
+
+app.get('/api/chat-files/:filename', (req, res) => {
+  try {
+    const safeFilename = path.basename(req.params.filename);
+    if (!safeFilename.startsWith('chat-')) return res.status(404).json({ error: 'File not found' });
+    const filePath = path.join(UPLOADS_DIR, safeFilename);
+    if (!fs.existsSync(filePath)) return res.status(404).json({ error: 'File not found' });
+    const ext = path.extname(safeFilename).toLowerCase();
+    const inlineExts = ['.pdf', '.png', '.jpg', '.jpeg', '.txt'];
+    if (inlineExts.includes(ext) && req.query.download !== '1') {
+      res.setHeader('Content-Disposition', 'inline');
+      return res.sendFile(filePath);
+    }
+    res.download(filePath, req.query.name || safeFilename);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Presence heartbeat (online status + typing flag)
+app.post('/api/chats/presence', async (req, res) => {
+  try {
+    const { userId, typingWith } = req.body || {};
+    if (!userId) return res.status(400).json({ error: 'userId required' });
+    const update = { lastSeen: new Date() };
+    if (typeof typingWith === 'string') update.typingWith = typingWith;
+    await ChatPresence.findOneAndUpdate({ userId }, update, { upsert: true, new: true });
+    broadcastRealtime('CHAT_PRESENCE', { userId, typingWith: update.typingWith });
+    res.json({ success: true });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Presence snapshot for online status / typing indicators
+app.get('/api/chats/presence', async (req, res) => {
+  try {
+    const presences = await ChatPresence.find().lean();
+    res.json(presences.map(p => ({
+      userId: p.userId,
+      lastSeen: p.lastSeen,
+      typingWith: p.typingWith || '',
+    })));
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Messages between two users
+app.get('/api/chats/messages', async (req, res) => {
+  try {
+    const { userId, with: otherId } = req.query;
+    if (!userId || !otherId) return res.status(400).json({ error: 'userId and with required' });
+    const conversationId = chatConversationId(userId, otherId);
+    const messages = await ChatMessage.find({ conversationId }).sort({ createdAt: 1 }).limit(500).lean();
+    res.json(messages.map(cleanChatMessage));
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Send text message
+app.post('/api/chats/messages', async (req, res) => {
+  try {
+    const { senderId, receiverId, text } = req.body || {};
+    if (!senderId || !receiverId || !String(text || '').trim()) {
+      return res.status(400).json({ error: 'senderId, receiverId and text required' });
+    }
+    const message = await ChatMessage.create({
+      conversationId: chatConversationId(senderId, receiverId),
+      senderId: String(senderId),
+      receiverId: String(receiverId),
+      kind: 'text',
+      text: String(text).trim().slice(0, 4000),
+      readBy: [String(senderId)],
+    });
+    broadcastRealtime('CHAT_MESSAGE', { conversationId: message.conversationId, senderId: message.senderId, receiverId: message.receiverId });
+    res.json(cleanChatMessage(message));
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Send file message
+app.post('/api/chats/upload', chatUpload.single('file'), async (req, res) => {
+  try {
+    if (!req.file) return res.status(400).json({ error: 'file required' });
+    const { senderId, receiverId } = req.body || {};
+    if (!senderId || !receiverId) return res.status(400).json({ error: 'senderId and receiverId required' });
+    const message = await ChatMessage.create({
+      conversationId: chatConversationId(senderId, receiverId),
+      senderId: String(senderId),
+      receiverId: String(receiverId),
+      kind: 'file',
+      fileName: req.file.originalname,
+      filePath: `/api/chat-files/${req.file.filename}`,
+      fileSize: req.file.size,
+      fileMime: req.file.mimetype,
+      readBy: [String(senderId)],
+    });
+    broadcastRealtime('CHAT_MESSAGE', { conversationId: message.conversationId, senderId: message.senderId, receiverId: message.receiverId });
+    res.json(cleanChatMessage(message));
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Mark conversation as read by a user
+app.post('/api/chats/read', async (req, res) => {
+  try {
+    const { userId, with: otherId } = req.body || {};
+    if (!userId || !otherId) return res.status(400).json({ error: 'userId and with required' });
+    const conversationId = chatConversationId(userId, otherId);
+    await ChatMessage.updateMany(
+      { conversationId, senderId: String(otherId), readBy: { $ne: String(userId) } },
+      { $addToSet: { readBy: String(userId) } }
+    );
+    broadcastRealtime('CHAT_READ', { conversationId, readerId: String(userId) });
+    res.json({ success: true });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Left-panel conversation list for a user (last message + unread count)
+app.get('/api/chats/conversations', async (req, res) => {
+  try {
+    const userId = String(req.query.userId || '');
+    if (!userId) return res.status(400).json({ error: 'userId required' });
+    const messages = await ChatMessage.find({ $or: [{ senderId: userId }, { receiverId: userId }] })
+      .sort({ createdAt: -1 }).limit(1000).lean();
+    const byConv = new Map();
+    messages.forEach(m => {
+      if (!byConv.has(m.conversationId)) byConv.set(m.conversationId, m);
+    });
+    const result = [];
+    for (const [conversationId, last] of byConv.entries()) {
+      const otherId = last.senderId === userId ? last.receiverId : last.senderId;
+      const unread = await ChatMessage.countDocuments({
+        conversationId, senderId: otherId, readBy: { $ne: userId },
+      });
+      result.push({ conversationId, otherUserId: otherId, lastMessage: cleanChatMessage(last), unreadCount: unread });
+    }
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Live monitor: ALL conversations (for management / upper management / marketing TL)
+app.get('/api/chats/monitor', async (req, res) => {
+  try {
+    const messages = await ChatMessage.find().sort({ createdAt: -1 }).limit(2000).lean();
+    const byConv = new Map();
+    messages.forEach(m => {
+      if (!byConv.has(m.conversationId)) byConv.set(m.conversationId, m);
+    });
+    const result = [];
+    for (const [conversationId, last] of byConv.entries()) {
+      result.push({
+        conversationId,
+        participants: conversationId.split('__'),
+        lastMessage: cleanChatMessage(last),
+      });
+    }
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Messages of any conversation (monitor view)
+app.get('/api/chats/monitor/:conversationId', async (req, res) => {
+  try {
+    const conversationId = String(req.params.conversationId);
+    if (!conversationId.includes('__')) return res.status(400).json({ error: 'invalid conversationId' });
+    const messages = await ChatMessage.find({ conversationId }).sort({ createdAt: 1 }).limit(500).lean();
+    res.json(messages.map(cleanChatMessage));
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 // Start Express Server
 app.listen(PORT, () => {
   console.log(`🚀 TTT-NB Backend Server running on http://localhost:${PORT}`);
