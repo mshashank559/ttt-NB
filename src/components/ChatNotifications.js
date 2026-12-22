@@ -1,9 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { MessageSquare, Users, Volume2, VolumeX } from 'lucide-react';
+import { MessageSquare, Volume2, VolumeX, X } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
 import { useApp } from '../context/AppContext';
 import { getChatPeerLabel, getGroupMemberLabel } from '../data/mockData';
+import { DEFAULT_AVATAR } from '../data/avatars';
 import {
   formatUnreadCount,
   getChatMessagePreview,
@@ -57,6 +58,56 @@ const messageTime = (value) => {
   return date.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
 };
 
+const ChatNotificationCard = ({ item, onOpen, onClose }) => (
+  <div className="w-[356px] max-w-[calc(100vw-32px)] rounded-2xl border border-white/10 bg-[#111A2E] text-slate-100 shadow-2xl overflow-hidden">
+    <div className="flex items-start gap-3 p-3.5">
+      <img
+        src={item.senderAvatar || DEFAULT_AVATAR}
+        alt={item.senderName || 'Sender'}
+        className="h-10 w-10 rounded-full object-cover border border-white/20 bg-white shrink-0"
+      />
+      <div className="min-w-0 flex-1">
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <div className="text-sm font-bold truncate">{item.senderName || item.title}</div>
+            <div className="text-[11px] text-slate-400 truncate mt-0.5">
+              {item.groupId ? (item.groupName || item.title) : 'Personal message'}
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close notification"
+            className="p-1 rounded-md text-slate-400 hover:text-white hover:bg-white/10 shrink-0"
+          >
+            <X size={14} />
+          </button>
+        </div>
+        <div className="text-xs text-slate-300 mt-2 line-clamp-2 whitespace-pre-wrap break-words">
+          {item.preview}
+        </div>
+        <div className="flex items-center justify-between gap-2 mt-2.5">
+          <span className="text-[10px] text-slate-500">{messageTime(item.createdAt)}</span>
+          <div className="flex items-center gap-2">
+            {item.mention && (
+              <span className="text-[10px] font-bold text-blue-300">
+                {item.allMembers ? 'All members' : 'Mention'}
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={onOpen}
+              className="px-2.5 py-1 rounded-lg bg-[#1416c1] text-white text-[11px] font-bold hover:bg-blue-800"
+            >
+              Open
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+);
+
 export default function ChatNotifications() {
   const { currentUser, users } = useApp();
   const navigate = useNavigate();
@@ -92,12 +143,25 @@ export default function ChatNotifications() {
   }, [navigate]);
 
   const showNotification = useCallback((item) => {
-    toast(item.title, {
-      id: `chat-${item.key}`,
-      description: `${item.subtitle ? `${item.subtitle}: ` : ''}${item.preview}`,
-      duration: 6000,
-      action: { label: 'Open', onClick: () => openItem(item) },
-    });
+    toast.custom(
+      (id) => (
+        <ChatNotificationCard
+          item={item}
+          onOpen={() => {
+            toast.dismiss(id);
+            openItem(item);
+          }}
+          onClose={() => toast.dismiss(id)}
+        />
+      ),
+      {
+        id: `chat-${item.key}`,
+        duration: 6000,
+        position: 'top-right',
+        unstyled: true,
+        closeButton: false,
+      }
+    );
   }, [openItem]);
 
   const loadInbox = useCallback(async () => {
@@ -126,6 +190,10 @@ export default function ChatNotifications() {
           target: details.target,
           title: details.title,
           subtitle: details.subtitle,
+          senderName: details.senderName || details.title,
+          senderAvatar: details.senderAvatar || '',
+          groupName: details.groupName || '',
+          allMembers: Boolean(details.allMembersMention),
           preview: getChatMessagePreview(message),
           createdAt: message.createdAt,
           mention: Boolean(details.mention),
@@ -136,12 +204,19 @@ export default function ChatNotifications() {
         const messages = conversation.recentMessages?.length
           ? conversation.recentMessages
           : conversation.lastMessage ? [conversation.lastMessage] : [];
-        const sender = userById[String(conversation.otherUserId)] || { id: conversation.otherUserId };
-        messages.forEach(message => addMessage(message, {
-          target: `/chats?peer=${encodeURIComponent(conversation.otherUserId)}`,
-          title: getChatPeerLabel(currentUser, sender),
-          subtitle: 'New personal message',
-        }));
+        messages.forEach(message => {
+          const sender = userById[String(message.senderId)]
+            || userById[String(conversation.otherUserId)]
+            || { id: message.senderId || conversation.otherUserId };
+          const senderName = getChatPeerLabel(currentUser, sender);
+          addMessage(message, {
+            target: `/chats?peer=${encodeURIComponent(conversation.otherUserId)}`,
+            title: senderName,
+            subtitle: 'New personal message',
+            senderName,
+            senderAvatar: sender.avatar,
+          });
+        });
       });
 
       (Array.isArray(nextGroups) ? nextGroups : []).filter(isGroupMember).forEach(group => {
@@ -159,6 +234,10 @@ export default function ChatNotifications() {
               ? `All members mentioned in ${group.name}`
               : mention ? `Mention in ${group.name}` : group.name,
             subtitle: getGroupMemberLabel(currentUser, sender),
+            senderName: getGroupMemberLabel(currentUser, sender),
+            senderAvatar: sender.avatar,
+            groupName: group.name,
+            allMembersMention,
             mention,
           });
         });
@@ -292,17 +371,19 @@ export default function ChatNotifications() {
               className={`w-full text-left px-3.5 py-3 hover:bg-slate-50 dark:hover:bg-white/5 transition-colors ${item.mention ? 'bg-blue-50/60 dark:bg-blue-500/10' : ''}`}
             >
               <div className="flex items-start gap-2.5">
-                <div className="mt-0.5 h-8 w-8 rounded-full bg-blue-50 dark:bg-blue-500/15 text-[#1416c1] dark:text-blue-300 flex items-center justify-center shrink-0">
-                  {item.groupId ? <Users size={15} /> : <MessageSquare size={15} />}
-                </div>
+                <img
+                  src={item.senderAvatar || DEFAULT_AVATAR}
+                  alt={item.senderName || 'Sender'}
+                  className="mt-0.5 h-8 w-8 rounded-full object-cover border border-slate-200 dark:border-white/15 bg-white shrink-0"
+                />
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center justify-between gap-2">
-                    <div className="text-xs font-bold text-slate-900 dark:text-white truncate">{item.title}</div>
+                    <div className="text-xs font-bold text-slate-900 dark:text-white truncate">{item.senderName || item.title}</div>
                     <span className="text-[10px] text-slate-400 shrink-0">{messageTime(item.createdAt)}</span>
                   </div>
-                  <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 truncate">{item.subtitle}</div>
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 truncate">{item.groupId ? (item.groupName || item.title) : 'Personal message'}</div>
                   <div className="text-xs text-slate-600 dark:text-slate-300 mt-1 line-clamp-2 whitespace-pre-wrap break-words">{item.preview}</div>
-                  {item.mention && <div className="text-[10px] font-bold text-[#1416c1] dark:text-blue-300 mt-1">Mention</div>}
+                  {item.mention && <div className="text-[10px] font-bold text-[#1416c1] dark:text-blue-300 mt-1">{item.allMembers ? 'All members' : 'Mention'}</div>}
                 </div>
               </div>
             </button>

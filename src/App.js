@@ -82,7 +82,7 @@ function App() {
             <Route path="*" element={<Root />} />
           </Routes>
         </HashRouter>
-        <Toaster theme="dark" position="top-right" richColors closeButton />
+        <Toaster theme="dark" position="top-right" richColors closeButton expand visibleToasts={10} />
       </AppProvider>
     </div>
   );
