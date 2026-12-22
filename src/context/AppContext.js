@@ -239,6 +239,10 @@ export const AppProvider = ({ children }) => {
     if (!event || !event.type) return;
     const { type, payload } = event;
 
+    if (typeof type === 'string' && type.startsWith('CHAT_') && typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('ttt-chat-realtime', { detail: event }));
+    }
+
     if (type === 'TASK_CREATED') {
       if (!payload || !payload.id) return;
       if (deletedTaskIdsRef.current.has(String(payload.id))) return;

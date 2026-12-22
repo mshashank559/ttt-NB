@@ -8,6 +8,7 @@ import {
   Sparkles, ChevronDown, UserPlus, ShieldCheck,
 } from 'lucide-react';
 import AvatarPickerModal from './AvatarPickerModal';
+import ChatNotifications from './ChatNotifications';
 import NbAiPanel from './NbAiPanel';
 import MirageAuthModal from './MirageAuthModal';
 import { useApp } from '../context/AppContext';
@@ -443,6 +444,8 @@ const TopBar = ({ onOpenMobileNav, onOpenAvatarModal, onOpenAiPanel }) => {
           <img src="/intro-assets/nb_mark_white.png" alt="NetBounce Logo" className="w-full h-full object-contain" />
         </div>
       </button>
+
+      <ChatNotifications />
 
       <Popover>
         <PopoverTrigger asChild>

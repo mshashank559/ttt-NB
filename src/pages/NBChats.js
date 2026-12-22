@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useLocation, useSearchParams } from 'react-router-dom';
 import {
   Search, Send, Paperclip, Smile, X, Check, CheckCheck, MessageSquare,
   Users, FileText, Download, Image as ImageIcon, Eye, Radio,
@@ -7,6 +8,7 @@ import {
 import { useApp } from '../context/AppContext';
 import { getChatPeerLabel, getGroupMemberLabel, canMonitorAllChats, canManageGroups, roleIsMarketing } from '../data/mockData';
 import { DEFAULT_AVATAR } from '../data/avatars';
+import { formatUnreadCount } from '../lib/chatNotifications';
 
 const CHAT_ROLES = ['tse', 'tsm', 'marketing_sr', 'marketing_tl', 'management', 'upper_management', 'recruiter'];
 
@@ -150,10 +152,13 @@ export default function NBChats() {
   const [newGroupName, setNewGroupName] = useState('');
   const [newGroupMembers, setNewGroupMembers] = useState([]);
   const [newMemberId, setNewMemberId] = useState('');
+  const [searchParams] = useSearchParams();
+  const location = useLocation();
   const fileInputRef = useRef(null);
   const groupPfpInputRef = useRef(null);
   const bottomRef = useRef(null);
   const typingSentRef = useRef(0);
+  const handledDeepLinkRef = useRef('');
 
   const userById = useMemo(() => {
     const map = {};
@@ -282,11 +287,6 @@ export default function NBChats() {
     if (!activeConversationId) { setMessages([]); return; }
     refreshMessages();
     if (tab === 'my' && selectedPeerId) {
-      fetch('/api/chats/read', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ userId: currentUserId, with: String(selectedPeerId) }),
-      }).then(refreshConversations).catch(() => {});
       fetch('/api/chats/presence', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -294,6 +294,15 @@ export default function NBChats() {
       }).catch(() => {});
     }
   }, [activeConversationId, tab, selectedPeerId, currentUserId, refreshMessages, refreshConversations]);
+
+  useEffect(() => {
+    if (tab !== 'my' || !selectedPeerId || messages.length === 0) return;
+    fetch('/api/chats/read', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ userId: currentUserId, with: String(selectedPeerId) }),
+    }).then(refreshConversations).catch(() => {});
+  }, [tab, selectedPeerId, messages.length, currentUserId, refreshConversations]);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -412,6 +421,48 @@ export default function NBChats() {
     setSelectedMonitorConv(null);
     setGroupDraft('');
   };
+
+  const groupDeepLink = searchParams.get('group');
+  const peerDeepLink = searchParams.get('peer');
+  const deepLinkKey = `${location.key}:${groupDeepLink || ''}:${peerDeepLink || ''}`;
+
+  useEffect(() => {
+    if (!groupDeepLink && !peerDeepLink) return;
+    if (handledDeepLinkRef.current === deepLinkKey) return;
+    if (groupDeepLink) {
+      const group = groups.find(g => String(g.id) === String(groupDeepLink));
+      if (!group) return;
+      handledDeepLinkRef.current = deepLinkKey;
+      setTab('groups');
+      setSelectedGroupId(String(group.id));
+      setSelectedPeerId(null);
+      setSelectedMonitorConv(null);
+      setGroupDraft('');
+      return;
+    }
+    if (peerDeepLink) {
+      const user = (users || []).find(u =>
+        String(u.id || u._id || u.email) === String(peerDeepLink) || u.email === peerDeepLink
+      );
+      if (!user) return;
+      handledDeepLinkRef.current = deepLinkKey;
+      setTab('my');
+      setSelectedPeerId(String(user.id));
+      setSelectedMonitorConv(null);
+      setDraft('');
+      setEmojiOpen(false);
+    }
+  }, [deepLinkKey, groupDeepLink, peerDeepLink, groups, users]);
+
+  useEffect(() => {
+    if (tab !== 'groups' || !selectedGroupId) return;
+    refreshGroupMessages();
+    fetch(`/api/chats/groups/${encodeURIComponent(selectedGroupId)}/read?${groupQuery}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ userId: currentUserId }),
+    }).then(refreshGroups).catch(() => {});
+  }, [tab, selectedGroupId, currentUserId, groupQuery, refreshGroupMessages, refreshGroups]);
 
   const sendGroupMessage = async () => {
     const text = groupDraft.trim();
@@ -533,6 +584,11 @@ export default function NBChats() {
                 <div className="text-xs font-bold text-slate-900 truncate">{g.name}</div>
                 <div className="text-[11px] text-slate-500">{g.memberCount} members</div>
               </div>
+              {Number(g.unreadCount) > 0 && (
+                <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-red-500 text-white text-[10px] font-bold flex items-center justify-center shrink-0">
+                  {formatUnreadCount(g.unreadCount)}
+                </span>
+              )}
             </button>
           ))}
         </div>
@@ -600,8 +656,8 @@ export default function NBChats() {
                     {last ? (last.kind === 'file' ? `📎 ${last.fileName}` : last.text) : 'Start a conversation'}
                   </span>
                   {unread > 0 && (
-                    <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-[#1416c1] text-white text-[10px] font-bold flex items-center justify-center shrink-0">
-                      {unread}
+                    <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-red-500 text-white text-[10px] font-bold flex items-center justify-center shrink-0">
+                      {formatUnreadCount(unread)}
                     </span>
                   )}
                 </div>

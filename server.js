@@ -2872,15 +2872,23 @@ app.get('/api/chats/conversations', async (req, res) => {
       .sort({ createdAt: -1 }).limit(1000).lean();
     const byConv = new Map();
     messages.forEach(m => {
-      if (!byConv.has(m.conversationId)) byConv.set(m.conversationId, m);
+      if (!byConv.has(m.conversationId)) byConv.set(m.conversationId, { lastMessage: m, recentMessages: [] });
+      byConv.get(m.conversationId).recentMessages.push(m);
     });
     const result = [];
-    for (const [conversationId, last] of byConv.entries()) {
+    for (const [conversationId, entry] of byConv.entries()) {
+      const last = entry.lastMessage;
       const otherId = last.senderId === userId ? last.receiverId : last.senderId;
       const unread = await ChatMessage.countDocuments({
         conversationId, senderId: otherId, readBy: { $ne: userId },
       });
-      result.push({ conversationId, otherUserId: otherId, lastMessage: cleanChatMessage(last), unreadCount: unread });
+      result.push({
+        conversationId,
+        otherUserId: otherId,
+        lastMessage: cleanChatMessage(last),
+        recentMessages: entry.recentMessages.slice(0, 20).map(cleanChatMessage),
+        unreadCount: unread,
+      });
     }
     res.json(result);
   } catch (err) {
@@ -2971,7 +2979,41 @@ app.get('/api/chats/groups', async (req, res) => {
       ? {}
       : { members: String(req.query.userId || '') };
     const groups = await ChatGroup.find(filter).sort({ updatedAt: -1 }).lean();
-    res.json(groups.map(cleanChatGroup));
+    const userId = String(req.query.userId || '');
+    const groupIds = groups.map(group => String(group._id));
+    const recentMessages = groupIds.length
+      ? await ChatMessage.find({ groupId: { $in: groupIds } }).sort({ createdAt: -1 }).limit(500).lean()
+      : [];
+    const messagesByGroup = new Map();
+    recentMessages.forEach(message => {
+      const groupId = String(message.groupId);
+      if (!messagesByGroup.has(groupId)) messagesByGroup.set(groupId, []);
+      messagesByGroup.get(groupId).push(message);
+    });
+    const unreadRows = groupIds.length
+      ? await ChatMessage.aggregate([
+        {
+          $match: {
+            groupId: { $in: groupIds },
+            senderId: { $ne: userId },
+            readBy: { $ne: userId },
+          },
+        },
+        { $group: { _id: '$groupId', count: { $sum: 1 } } },
+      ])
+      : [];
+    const unreadByGroup = new Map(unreadRows.map(row => [String(row._id), row.count]));
+    res.json(groups.map(group => {
+      const groupId = String(group._id);
+      const messages = messagesByGroup.get(groupId) || [];
+      const isMember = (group.members || []).map(String).includes(userId);
+      return {
+        ...cleanChatGroup(group),
+        lastMessage: messages[0] ? cleanChatMessage(messages[0]) : null,
+        recentMessages: messages.slice(0, 20).map(cleanChatMessage),
+        unreadCount: isMember ? (unreadByGroup.get(groupId) || 0) : 0,
+      };
+    }));
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -3076,6 +3118,33 @@ app.get('/api/chats/groups/:id/messages', async (req, res) => {
     }
     const messages = await ChatMessage.find({ groupId: String(group._id) }).sort({ createdAt: 1 }).limit(500).lean();
     res.json(messages.map(cleanChatMessage));
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Mark a group conversation as read without creating a notification record
+app.post('/api/chats/groups/:id/read', async (req, res) => {
+  try {
+    const userId = String(req.body?.userId || req.query.userId || '');
+    if (!userId) return res.status(400).json({ error: 'userId required' });
+    const group = await ChatGroup.findById(req.params.id).lean();
+    if (!group) return res.status(404).json({ error: 'Group not found' });
+    const { effectiveUser } = await resolveRequesterContext(req);
+    const isMember = (group.members || []).map(String).includes(userId);
+    if (!isMember && !canManageGroups(effectiveUser)) {
+      return res.status(403).json({ error: 'Not a group member' });
+    }
+    await ChatMessage.updateMany(
+      {
+        groupId: String(group._id),
+        senderId: { $ne: userId },
+        readBy: { $ne: userId },
+      },
+      { $addToSet: { readBy: userId } }
+    );
+    broadcastRealtime('CHAT_READ', { groupId: String(group._id), readerId: userId });
+    res.json({ success: true });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
