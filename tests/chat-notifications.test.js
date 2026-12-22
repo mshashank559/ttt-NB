@@ -5,8 +5,10 @@ import {
   formatUnreadCount,
   getChatMessagePreview,
   getMentionContext,
+  getMentionInsertText,
   getMentionSuggestions,
   insertMention,
+  isAllMembersMention,
   isMessageMentioned,
 } from '../src/lib/chatNotifications.js';
 
@@ -59,4 +61,15 @@ test('mention suggestions match names, codes, and initials', () => {
 test('selecting a mention replaces only the active query', () => {
   const context = getMentionContext('hello @ru', 9);
   assert.equal(insertMention('hello @ru', context, user), 'hello @Rudra Patel ');
+});
+
+test('@all inserts a group-wide mention and matches only the complete keyword', () => {
+  const allMembers = { isAllMembers: true };
+  const context = getMentionContext('@al', 3);
+  assert.equal(getMentionInsertText(allMembers), '@all ');
+  assert.equal(insertMention('@al', context, allMembers), '@all ');
+  assert.equal(isAllMembersMention({ text: '@all please review' }), true);
+  assert.equal(isAllMembersMention({ text: 'hello @ALL,' }), true);
+  assert.equal(isAllMembersMention({ text: '@allergy please review' }), false);
+  assert.equal(isAllMembersMention({ text: 'email a@all.com' }), false);
 });

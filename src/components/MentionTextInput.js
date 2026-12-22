@@ -1,10 +1,18 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Users } from 'lucide-react';
 import { DEFAULT_AVATAR } from '../data/avatars';
 import {
   getMentionContext,
+  getMentionInsertText,
   getMentionSuggestions,
   insertMention,
 } from '../lib/chatNotifications';
+
+const ALL_MEMBERS_OPTION = {
+  id: '__all_members__',
+  name: 'All members',
+  isAllMembers: true,
+};
 
 export default function MentionTextInput({
   value,
@@ -13,16 +21,21 @@ export default function MentionTextInput({
   onBlur,
   users = [],
   currentUserId,
+  allowAll = false,
   placeholder,
   className = '',
 }) {
   const inputRef = useRef(null);
   const [context, setContext] = useState(null);
   const [activeIndex, setActiveIndex] = useState(0);
-  const suggestions = useMemo(
-    () => context ? getMentionSuggestions(users, currentUserId, context.query) : [],
-    [context, users, currentUserId]
-  );
+  const suggestions = useMemo(() => {
+    if (!context) return [];
+    const people = getMentionSuggestions(users, currentUserId, context.query);
+    if (!allowAll) return people;
+    const query = context.query.trim().toLowerCase();
+    const showAll = !query || 'all'.startsWith(query) || 'all members'.includes(query);
+    return showAll ? [ALL_MEMBERS_OPTION, ...people] : people;
+  }, [context, users, currentUserId, allowAll]);
 
   useEffect(() => {
     setActiveIndex(0);
@@ -38,8 +51,8 @@ export default function MentionTextInput({
 
   const chooseUser = (user) => {
     if (!context || !user) return;
+    const mentionText = getMentionInsertText(user);
     const nextValue = insertMention(value, context, user);
-    const mentionText = `@${String(user.name || user.codeName || '').trim()} `;
     const caret = context.start + mentionText.length;
     onChange(nextValue);
     setContext(null);
@@ -112,20 +125,26 @@ export default function MentionTextInput({
               onClick={() => chooseUser(user)}
               className={`w-full flex items-center gap-2.5 px-3 py-2 text-left hover:bg-slate-50 ${index === activeIndex ? 'bg-blue-50' : ''}`}
             >
-              <img
-                src={user.avatar || DEFAULT_AVATAR}
-                alt=""
-                className="h-8 w-8 rounded-full object-cover border border-slate-200 shrink-0"
-              />
+              {user.isAllMembers ? (
+                <div className="h-8 w-8 rounded-full bg-blue-50 border border-blue-200 text-[#1416c1] flex items-center justify-center shrink-0">
+                  <Users size={15} />
+                </div>
+              ) : (
+                <img
+                  src={user.avatar || DEFAULT_AVATAR}
+                  alt=""
+                  className="h-8 w-8 rounded-full object-cover border border-slate-200 shrink-0"
+                />
+              )}
               <span className="min-w-0 flex-1">
                 <span className="block text-xs font-bold text-slate-800 truncate">
                   {user.name || user.codeName || 'User'}
                 </span>
                 <span className="block text-[10px] text-slate-400 truncate">
-                  {user.email || user.codeName || user.role || ''}
+                  {user.isAllMembers ? 'Notify everyone in this group' : (user.email || user.codeName || user.role || '')}
                 </span>
               </span>
-              {user.codeName && (
+              {user.codeName && !user.isAllMembers && (
                 <span className="text-[10px] text-slate-400 shrink-0">{user.codeName}</span>
               )}
             </button>

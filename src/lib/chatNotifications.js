@@ -81,11 +81,22 @@ export const getMentionSuggestions = (users, currentUserId, query = '') => {
     .map(item => item.user);
 };
 
+export const getMentionInsertText = (user) => {
+  if (user?.isAllMembers) return '@all ';
+  const name = String(user?.name || user?.codeName || '').trim();
+  return name ? `@${name} ` : '';
+};
+
 export const insertMention = (value, context, user) => {
   const text = String(value || '');
-  const name = String(user?.name || user?.codeName || '').trim();
-  if (!context || !name) return text;
-  return `${text.slice(0, context.start)}@${name} ${text.slice(context.end)}`;
+  const mention = getMentionInsertText(user);
+  if (!context || !mention) return text;
+  return `${text.slice(0, context.start)}${mention}${text.slice(context.end)}`;
+};
+
+export const isAllMembersMention = (message) => {
+  const text = String(message?.text || '');
+  return /(^|\s)@all(?=$|\s|[,.;:!?])/i.test(text);
 };
 
 export const isMessageMentioned = (message, user) => {

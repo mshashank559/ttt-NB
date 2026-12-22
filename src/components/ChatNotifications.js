@@ -7,6 +7,7 @@ import { getChatPeerLabel, getGroupMemberLabel } from '../data/mockData';
 import {
   formatUnreadCount,
   getChatMessagePreview,
+  isAllMembersMention,
   isMessageMentioned,
 } from '../lib/chatNotifications';
 import { Popover, PopoverContent, PopoverTrigger } from './ui/popover';
@@ -149,11 +150,14 @@ export default function ChatNotifications() {
           : group.lastMessage ? [group.lastMessage] : [];
         messages.forEach(message => {
           const sender = userById[String(message.senderId)] || { id: message.senderId };
-          const mention = isMessageMentioned(message, currentUser);
+          const allMembersMention = isAllMembersMention(message);
+          const mention = allMembersMention || isMessageMentioned(message, currentUser);
           addMessage(message, {
             groupId: group.id,
             target: `/chats?group=${encodeURIComponent(group.id)}`,
-            title: mention ? `Mention in ${group.name}` : group.name,
+            title: allMembersMention
+              ? `All members mentioned in ${group.name}`
+              : mention ? `Mention in ${group.name}` : group.name,
             subtitle: getGroupMemberLabel(currentUser, sender),
             mention,
           });

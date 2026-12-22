@@ -814,6 +814,7 @@ export default function NBChats() {
                     onSend={sendGroupMessage}
                     users={users}
                     currentUserId={currentUserId}
+                    allowAll
                     placeholder="Message group..."
                   />
                   <button
