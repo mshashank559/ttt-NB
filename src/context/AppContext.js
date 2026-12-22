@@ -619,20 +619,6 @@ export const AppProvider = ({ children }) => {
 
     fetchLiveData(true);
     const pollInterval = setInterval(() => fetchLiveData(false), 12000);
-    const flagsPollInterval = setInterval(async () => {
-      if (typeof document !== 'undefined' && document.hidden) return;
-      try {
-        const res = await fetch('/api/feature-flags', { cache: 'no-store' });
-        if (res && res.ok) {
-          const flagsData = await res.json();
-          if (flagsData && typeof flagsData.candidate_saga_enabled === 'boolean') {
-            setCandidateSagaEnabled(flagsData.candidate_saga_enabled);
-            setFeatureFlagsLoaded(true);
-          }
-        }
-      } catch (e) {}
-    }, 3000);
-
     const handleFocus = () => {
       fetchLiveData(true);
     };
@@ -648,7 +634,6 @@ export const AppProvider = ({ children }) => {
 
     return () => {
       clearInterval(pollInterval);
-      clearInterval(flagsPollInterval);
       if (typeof window !== 'undefined') {
         window.removeEventListener('focus', handleFocus);
         document.removeEventListener('visibilitychange', handleVisibility);

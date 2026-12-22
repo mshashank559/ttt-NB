@@ -23,6 +23,71 @@ export const getMentionAliases = (user) => {
   return [...new Set(aliases.map(value => String(value || '').trim()).filter(Boolean))];
 };
 
+const normalizeMentionValue = (value) => String(value || '').trim().toLowerCase();
+
+const getUserInitials = (user) => String(user?.name || user?.codeName || '')
+  .trim()
+  .split(/\s+/)
+  .filter(Boolean)
+  .map(part => part[0])
+  .join('')
+  .toLowerCase();
+
+export const getMentionContext = (value, caret = String(value || '').length) => {
+  const text = String(value || '');
+  const position = Math.max(0, Math.min(Number(caret) || 0, text.length));
+  const match = text.slice(0, position).match(/(^|\s)@([^\s@]*)$/);
+  if (!match) return null;
+  const query = match[2];
+  return {
+    start: position - query.length - 1,
+    end: position,
+    query,
+  };
+};
+
+export const getMentionSuggestions = (users, currentUserId, query = '') => {
+  const normalizedQuery = normalizeMentionValue(query).replace(/^@/, '');
+  const currentUserKey = normalizeMentionValue(currentUserId);
+  return (users || [])
+    .filter(user => {
+      if (!user) return false;
+      const userKeys = [user.id, user._id, user.email].map(normalizeMentionValue).filter(Boolean);
+      return !userKeys.includes(currentUserKey);
+    })
+    .map(user => {
+      const name = String(user.name || user.codeName || '');
+      const aliases = [
+        name,
+        user.codeName,
+        getUserInitials(user),
+        user.email,
+        user.id,
+        user._id,
+        user.empId,
+        user.tttNbId,
+      ].map(normalizeMentionValue).filter(Boolean);
+      const nameValue = normalizeMentionValue(name);
+      let score = -1;
+      if (!normalizedQuery) score = 0;
+      else if (nameValue.startsWith(normalizedQuery)) score = 0;
+      else if (aliases.some(alias => alias.startsWith(normalizedQuery))) score = 1;
+      else if (aliases.some(alias => alias.includes(normalizedQuery))) score = 2;
+      return { user, score };
+    })
+    .filter(item => item.score >= 0)
+    .sort((a, b) => a.score - b.score || String(a.user.name || '').localeCompare(String(b.user.name || '')))
+    .slice(0, 8)
+    .map(item => item.user);
+};
+
+export const insertMention = (value, context, user) => {
+  const text = String(value || '');
+  const name = String(user?.name || user?.codeName || '').trim();
+  if (!context || !name) return text;
+  return `${text.slice(0, context.start)}@${name} ${text.slice(context.end)}`;
+};
+
 export const isMessageMentioned = (message, user) => {
   const text = String(message?.text || '');
   if (!text || !user) return false;

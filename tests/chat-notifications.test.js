@@ -4,6 +4,9 @@ import assert from 'node:assert/strict';
 import {
   formatUnreadCount,
   getChatMessagePreview,
+  getMentionContext,
+  getMentionSuggestions,
+  insertMention,
   isMessageMentioned,
 } from '../src/lib/chatNotifications.js';
 
@@ -35,4 +38,25 @@ test('group mentions match names, codes, IDs, and email aliases', () => {
 test('file messages have a readable notification preview', () => {
   assert.equal(getChatMessagePreview({ kind: 'file', fileName: 'report.pdf' }), 'Attachment: report.pdf');
   assert.equal(getChatMessagePreview({ kind: 'text', text: 'Hello' }), 'Hello');
+});
+
+test('mention context detects an active @ query and ignores email addresses', () => {
+  assert.deepEqual(getMentionContext('hello @ru', 9), { start: 6, end: 9, query: 'ru' });
+  assert.equal(getMentionContext('hello @rudra ', 13), null);
+  assert.equal(getMentionContext('mail rudra.p@example.com', 24), null);
+});
+
+test('mention suggestions match names, codes, and initials', () => {
+  const rohan = { id: 'u-rohan-01', name: 'Rohan Soni', codeName: 'RS', email: 'rohan@example.com' };
+  const currentUserId = 'u-current';
+  const suggestions = getMentionSuggestions([user, rohan], currentUserId, 'rs');
+  assert.deepEqual(suggestions.map(item => item.id), [rohan.id]);
+  assert.deepEqual(getMentionSuggestions([user, rohan], currentUserId, 'rp').map(item => item.id), [user.id]);
+  assert.deepEqual(getMentionSuggestions([user, rohan], currentUserId, 'rud').map(item => item.id), [user.id]);
+  assert.equal(getMentionSuggestions([user, rohan], user.id, '').some(item => item.id === user.id), false);
+});
+
+test('selecting a mention replaces only the active query', () => {
+  const context = getMentionContext('hello @ru', 9);
+  assert.equal(insertMention('hello @ru', context, user), 'hello @Rudra Patel ');
 });

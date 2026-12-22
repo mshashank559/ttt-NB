@@ -2765,8 +2765,20 @@ app.post('/api/chats/presence', async (req, res) => {
     if (!userId) return res.status(400).json({ error: 'userId required' });
     const update = { lastSeen: new Date() };
     if (typeof typingWith === 'string') update.typingWith = typingWith;
-    await ChatPresence.findOneAndUpdate({ userId }, update, { upsert: true, new: true });
-    broadcastRealtime('CHAT_PRESENCE', { userId, typingWith: update.typingWith });
+    const previous = await ChatPresence.findOneAndUpdate(
+      { userId },
+      update,
+      { upsert: true, new: false }
+    );
+    const previousTyping = previous?.typingWith || '';
+    const typingChanged = typeof typingWith === 'string' && previousTyping !== typingWith;
+    const wasOffline = !previous || Date.now() - new Date(previous.lastSeen).getTime() >= 90000;
+    if (wasOffline || typingChanged) {
+      broadcastRealtime('CHAT_PRESENCE', {
+        userId,
+        typingWith: update.typingWith ?? previousTyping,
+      });
+    }
     res.json({ success: true });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -2852,11 +2864,13 @@ app.post('/api/chats/read', async (req, res) => {
     const { userId, with: otherId } = req.body || {};
     if (!userId || !otherId) return res.status(400).json({ error: 'userId and with required' });
     const conversationId = chatConversationId(userId, otherId);
-    await ChatMessage.updateMany(
+    const result = await ChatMessage.updateMany(
       { conversationId, senderId: String(otherId), readBy: { $ne: String(userId) } },
       { $addToSet: { readBy: String(userId) } }
     );
-    broadcastRealtime('CHAT_READ', { conversationId, readerId: String(userId) });
+    if (result.modifiedCount > 0) {
+      broadcastRealtime('CHAT_READ', { conversationId, readerId: String(userId) });
+    }
     res.json({ success: true });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -2875,19 +2889,31 @@ app.get('/api/chats/conversations', async (req, res) => {
       if (!byConv.has(m.conversationId)) byConv.set(m.conversationId, { lastMessage: m, recentMessages: [] });
       byConv.get(m.conversationId).recentMessages.push(m);
     });
+    const unreadRows = byConv.size
+      ? await ChatMessage.aggregate([
+        {
+          $match: {
+            conversationId: { $in: [...byConv.keys()] },
+            groupId: { $exists: false },
+            receiverId: userId,
+            senderId: { $ne: userId },
+            readBy: { $ne: userId },
+          },
+        },
+        { $group: { _id: '$conversationId', count: { $sum: 1 } } },
+      ])
+      : [];
+    const unreadByConversation = new Map(unreadRows.map(row => [String(row._id), row.count]));
     const result = [];
     for (const [conversationId, entry] of byConv.entries()) {
       const last = entry.lastMessage;
       const otherId = last.senderId === userId ? last.receiverId : last.senderId;
-      const unread = await ChatMessage.countDocuments({
-        conversationId, senderId: otherId, readBy: { $ne: userId },
-      });
       result.push({
         conversationId,
         otherUserId: otherId,
         lastMessage: cleanChatMessage(last),
         recentMessages: entry.recentMessages.slice(0, 20).map(cleanChatMessage),
-        unreadCount: unread,
+        unreadCount: unreadByConversation.get(conversationId) || 0,
       });
     }
     res.json(result);
@@ -3135,7 +3161,7 @@ app.post('/api/chats/groups/:id/read', async (req, res) => {
     if (!isMember && !canManageGroups(effectiveUser)) {
       return res.status(403).json({ error: 'Not a group member' });
     }
-    await ChatMessage.updateMany(
+    const result = await ChatMessage.updateMany(
       {
         groupId: String(group._id),
         senderId: { $ne: userId },
@@ -3143,7 +3169,9 @@ app.post('/api/chats/groups/:id/read', async (req, res) => {
       },
       { $addToSet: { readBy: userId } }
     );
-    broadcastRealtime('CHAT_READ', { groupId: String(group._id), readerId: userId });
+    if (result.modifiedCount > 0) {
+      broadcastRealtime('CHAT_READ', { groupId: String(group._id), readerId: userId });
+    }
     res.json({ success: true });
   } catch (err) {
     res.status(500).json({ error: err.message });

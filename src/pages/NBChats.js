@@ -8,6 +8,7 @@ import {
 import { useApp } from '../context/AppContext';
 import { getChatPeerLabel, getGroupMemberLabel, canMonitorAllChats, canManageGroups, roleIsMarketing } from '../data/mockData';
 import { DEFAULT_AVATAR } from '../data/avatars';
+import MentionTextInput from '../components/MentionTextInput';
 import { formatUnreadCount } from '../lib/chatNotifications';
 
 const CHAT_ROLES = ['tse', 'tsm', 'marketing_sr', 'marketing_tl', 'management', 'upper_management', 'recruiter'];
@@ -128,6 +129,7 @@ const MessageBubble = ({ msg, mine, senderLabel, showSender }) => {
 export default function NBChats() {
   const { users, currentUser } = useApp();
   const currentUserId = String(currentUser?.id || currentUser?.email || '');
+  const currentUserRole = currentUser?.role || '';
   const canMonitor = canMonitorAllChats(currentUser);
   const canManage = canManageGroups(currentUser);
 
@@ -206,16 +208,18 @@ export default function NBChats() {
     if (!currentUserId) return;
     fetch(`/api/chats/conversations?userId=${encodeURIComponent(currentUserId)}`)
       .then(r => r.json()).then(setConversations).catch(() => {});
-    if (canMonitor) {
-      fetch('/api/chats/monitor').then(r => r.json()).then(setMonitorConvs).catch(() => {});
-    }
-  }, [currentUserId, canMonitor]);
+  }, [currentUserId]);
+
+  const refreshMonitorConversations = useCallback(() => {
+    if (!canMonitor) return;
+    fetch('/api/chats/monitor').then(r => r.json()).then(setMonitorConvs).catch(() => {});
+  }, [canMonitor]);
 
   const refreshGroups = useCallback(() => {
     if (!currentUserId) return;
-    fetch(`/api/chats/groups?userId=${encodeURIComponent(currentUserId)}&role=${encodeURIComponent(currentUser?.role || '')}`)
+    fetch(`/api/chats/groups?userId=${encodeURIComponent(currentUserId)}&role=${encodeURIComponent(currentUserRole)}`)
       .then(r => r.json()).then(data => setGroups(Array.isArray(data) ? data : [])).catch(() => {});
-  }, [currentUserId, currentUser]);
+  }, [currentUserId, currentUserRole]);
 
   const activeConversationId = useMemo(() => {
     if (tab === 'groups') return null;
@@ -239,48 +243,75 @@ export default function NBChats() {
 
   const refreshGroupMessages = useCallback(() => {
     if (tab !== 'groups' || !selectedGroupId) return;
-    fetch(`/api/chats/groups/${encodeURIComponent(selectedGroupId)}/messages?userId=${encodeURIComponent(currentUserId)}&role=${encodeURIComponent(currentUser?.role || '')}`)
+    fetch(`/api/chats/groups/${encodeURIComponent(selectedGroupId)}/messages?userId=${encodeURIComponent(currentUserId)}&role=${encodeURIComponent(currentUserRole)}`)
       .then(r => r.json()).then(data => setGroupMessages(Array.isArray(data) ? data : [])).catch(() => {});
-  }, [tab, selectedGroupId, currentUserId, currentUser]);
+  }, [tab, selectedGroupId, currentUserId, currentUserRole]);
 
   // Initial load + polling fallback
   useEffect(() => {
     refreshConversations();
     refreshPresences();
     refreshGroups();
+    if (tab === 'monitor') refreshMonitorConversations();
     const t = setInterval(() => {
       refreshConversations();
       refreshPresences();
-      refreshMessages();
       refreshGroups();
-      refreshGroupMessages();
+      if (tab === 'monitor') refreshMonitorConversations();
+      if (tab === 'groups') refreshGroupMessages();
+      if (tab !== 'groups' && activeConversationId) refreshMessages();
     }, 15000);
     return () => clearInterval(t);
-  }, [refreshConversations, refreshPresences, refreshMessages, refreshGroups, refreshGroupMessages]);
+  }, [refreshConversations, refreshMonitorConversations, refreshPresences, refreshMessages, refreshGroups, refreshGroupMessages, tab, activeConversationId]);
 
-  // Realtime via existing SSE stream
+  // Reuse the app-wide SSE stream and refresh only the affected data.
   useEffect(() => {
-    if (typeof EventSource === 'undefined') return undefined;
-    let es;
-    try {
-      es = new EventSource('/api/realtime/stream');
-    } catch (e) {
-      return undefined;
-    }
-    es.onmessage = (e) => {
-      try {
-        const msg = JSON.parse(e.data);
-        if (typeof msg.type === 'string' && msg.type.startsWith('CHAT_')) {
-          refreshConversations();
-          refreshPresences();
-          refreshMessages();
+    if (typeof window === 'undefined') return undefined;
+    const handleRealtime = (event) => {
+      const realtimeEvent = event?.detail;
+      const type = realtimeEvent?.type;
+      const payload = realtimeEvent?.payload || {};
+      if (type === 'CHAT_PRESENCE') {
+        refreshPresences();
+        return;
+      }
+      if (type === 'CHAT_GROUPS') {
+        refreshGroups();
+        return;
+      }
+      if (type === 'CHAT_READ') {
+        refreshConversations();
+        if (payload.groupId) {
           refreshGroups();
+          if (tab === 'groups' && String(payload.groupId) === String(selectedGroupId)) {
+            refreshGroupMessages();
+          }
+        } else if (tab !== 'groups' && String(payload.conversationId) === String(activeConversationId)) {
+          refreshMessages();
+        }
+        return;
+      }
+      if (type !== 'CHAT_MESSAGE') return;
+      refreshConversations();
+      if (payload.groupId) {
+        refreshGroups();
+        if (tab === 'groups' && String(payload.groupId) === String(selectedGroupId)) {
           refreshGroupMessages();
         }
-      } catch (err) { /* ignore */ }
+        return;
+      }
+      if (tab === 'monitor') {
+        refreshMonitorConversations();
+        if (String(payload.conversationId) === String(activeConversationId)) refreshMessages();
+      } else if (tab === 'my' && selectedPeerId) {
+        const involvesPeer = [payload.senderId, payload.receiverId]
+          .some(id => String(id) === String(selectedPeerId));
+        if (involvesPeer) refreshMessages();
+      }
     };
-    return () => es.close();
-  }, [refreshConversations, refreshPresences, refreshMessages, refreshGroups, refreshGroupMessages]);
+    window.addEventListener('ttt-chat-realtime', handleRealtime);
+    return () => window.removeEventListener('ttt-chat-realtime', handleRealtime);
+  }, [refreshConversations, refreshMonitorConversations, refreshPresences, refreshMessages, refreshGroups, refreshGroupMessages, tab, selectedGroupId, selectedPeerId, activeConversationId]);
 
   // Load messages + mark read on open
   useEffect(() => {
@@ -412,7 +443,7 @@ export default function NBChats() {
   const sharedFiles = useMemo(() => messages.filter(m => m.kind === 'file'), [messages]);
 
   // ---- Group chat actions ----
-  const groupQuery = `userId=${encodeURIComponent(currentUserId)}&role=${encodeURIComponent(currentUser?.role || '')}`;
+  const groupQuery = `userId=${encodeURIComponent(currentUserId)}&role=${encodeURIComponent(currentUserRole)}`;
 
   const openGroup = (g) => {
     setTab('groups');
@@ -777,12 +808,13 @@ export default function NBChats() {
 
               <div className="p-3 bg-white border-t border-slate-200">
                 <div className="flex items-center gap-2">
-                  <input
+                  <MentionTextInput
                     value={groupDraft}
-                    onChange={e => setGroupDraft(e.target.value)}
-                    onKeyDown={e => { if (e.key === 'Enter') sendGroupMessage(); }}
+                    onChange={setGroupDraft}
+                    onSend={sendGroupMessage}
+                    users={users}
+                    currentUserId={currentUserId}
                     placeholder="Message group..."
-                    className="flex-1 px-3 py-2.5 text-sm rounded-full border border-slate-300 bg-slate-50 focus:bg-white focus:outline-none focus:border-[#1416c1]"
                   />
                   <button
                     onClick={sendGroupMessage}
@@ -883,13 +915,14 @@ export default function NBChats() {
                     >
                       <Paperclip size={18} className={uploading ? 'animate-pulse' : ''} />
                     </button>
-                    <input
+                    <MentionTextInput
                       value={draft}
-                      onChange={e => { setDraft(e.target.value); sendTyping(true); }}
-                      onKeyDown={e => { if (e.key === 'Enter') sendMessage(); }}
+                      onChange={nextValue => { setDraft(nextValue); sendTyping(true); }}
+                      onSend={sendMessage}
                       onBlur={() => sendTyping(false)}
+                      users={users}
+                      currentUserId={currentUserId}
                       placeholder="Type a message..."
-                      className="flex-1 px-3 py-2.5 text-sm rounded-full border border-slate-300 bg-slate-50 focus:bg-white focus:outline-none focus:border-[#1416c1]"
                     />
                     <button
                       onClick={sendMessage}
