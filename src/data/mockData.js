@@ -1103,7 +1103,7 @@ export const getRecordTeamId = (item, allUsers = [], allTasks = []) => {
   // Resolve via assigned SR / POC / creator in users roster
   if (Array.isArray(allUsers) && allUsers.length > 0) {
     const srIds = [item.assignedSrId, item.pocId, item.createdById, item.creatorId, item.recruiterId].filter(Boolean).map(String);
-    const srNames = [item.assignedSrName, item.recruiterName, item.createdByName].filter(Boolean).map(s => String(s).toLowerCase().trim());
+    const srNames = [item.assignedSrName, item.recruiterName, item.createdByName, item.creatorName].filter(Boolean).map(s => String(s).toLowerCase().trim());
     const owner = allUsers.find(u =>
       (u.role === 'marketing_sr' || u.role === 'marketing_tl') && (
         srIds.includes(String(u.id)) ||
@@ -1195,6 +1195,14 @@ export const filterAuthorizedData = (items, currentUser, currentRole, allUsers =
     const currentEmpId = currentUser.empId || currentUser.tttNbId;
     const currentName = (currentUser.name || '').toLowerCase().trim();
     const currentEmail = (currentUser.email || '').toLowerCase().trim();
+    const userIds = new Set([
+      currentId,
+      currentUser._id ? String(currentUser._id) : null,
+      currentEmpId,
+      currentUser.tttNbId,
+      currentUser.email,
+      currentEmail,
+    ].filter(Boolean).map(String));
     const srTeamId = resolveMarketingTeamId(currentUser);
 
     const isNameMatch = (targetName) => {
@@ -1215,12 +1223,16 @@ export const filterAuthorizedData = (items, currentUser, currentRole, allUsers =
         const itemTeam = getRecordTeamId(item, allUsers, allTasks);
         if (srTeamId && itemTeam && itemTeam !== srTeamId) return false;
         const isMyItem = Boolean(
-          (item.pocId && (item.pocId === currentId || (currentEmpId && item.pocId === currentEmpId))) ||
-          (item.assignedSrId && (item.assignedSrId === currentId || (currentEmpId && item.assignedSrId === currentEmpId))) ||
-          (item.createdById && (item.createdById === currentId || (currentEmpId && item.createdById === currentEmpId))) ||
-          (item.assignedSrEmail && currentEmail && item.assignedSrEmail.toLowerCase().trim() === currentEmail) ||
+          (item.pocId && userIds.has(String(item.pocId))) ||
+          (item.assignedSrId && userIds.has(String(item.assignedSrId))) ||
+          (item.createdById && userIds.has(String(item.createdById))) ||
+          [item.assignedSrEmail, item.createdByEmail, item.creatorEmail].some(email =>
+            email && currentEmail && String(email).toLowerCase().trim() === currentEmail
+          ) ||
           isNameMatch(item.recruiterName) ||
-          isNameMatch(item.assignedSrName)
+          isNameMatch(item.assignedSrName) ||
+          isNameMatch(item.creatorName) ||
+          isNameMatch(item.createdByName)
         );
         return isMyItem;
       })
@@ -1244,14 +1256,16 @@ export const filterAuthorizedData = (items, currentUser, currentRole, allUsers =
   if (currentRole === 'marketing_sr') {
     if (!currentUser) return [];
     const srTeamId = resolveMarketingTeamId(currentUser);
+    const currentEmail = (currentUser.email || '').toLowerCase().trim();
+    const currentName = (currentUser.name || '').toLowerCase().trim();
     const userIds = new Set([
       currentUser.id,
       currentUser._id ? String(currentUser._id) : null,
       currentUser.empId,
-      currentUser.tttNbId
-    ].filter(Boolean));
-    const currentName = (currentUser.name || '').toLowerCase().trim();
-    const currentEmail = (currentUser.email || '').toLowerCase().trim();
+      currentUser.tttNbId,
+      currentUser.email,
+      currentEmail,
+    ].filter(Boolean).map(String));
 
     const isNameMatch = (targetName) => {
       if (!targetName || !currentName) return false;
@@ -1278,12 +1292,16 @@ export const filterAuthorizedData = (items, currentUser, currentRole, allUsers =
 
         // Direct assignment check: ONLY user's own items!
         const isMyItem = Boolean(
-          (item.assignedSrId && userIds.has(item.assignedSrId)) ||
-          (item.pocId && userIds.has(item.pocId)) ||
-          (item.createdById && userIds.has(item.createdById)) ||
-          (item.assignedSrEmail && currentEmail && item.assignedSrEmail.toLowerCase().trim() === currentEmail) ||
+          (item.assignedSrId && userIds.has(String(item.assignedSrId))) ||
+          (item.pocId && userIds.has(String(item.pocId))) ||
+          (item.createdById && userIds.has(String(item.createdById))) ||
+          [item.assignedSrEmail, item.createdByEmail, item.creatorEmail].some(email =>
+            email && currentEmail && String(email).toLowerCase().trim() === currentEmail
+          ) ||
           isNameMatch(item.assignedSrName) ||
-          isNameMatch(item.recruiterName)
+          isNameMatch(item.recruiterName) ||
+          isNameMatch(item.creatorName) ||
+          isNameMatch(item.createdByName)
         );
 
         return isMyItem;

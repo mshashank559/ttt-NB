@@ -56,3 +56,100 @@ export const createTaskClientId = () => {
     || `${timestamp}-${Math.random().toString(36).slice(2)}`;
   return `TSK-${timestamp}-${random.replace(/[^a-zA-Z0-9]/g, '').slice(0, 16)}`;
 };
+
+export const compactTaskForList = (task) => {
+  if (!task || typeof task !== 'object') return task;
+  const copy = { ...task };
+  delete copy.description;
+  delete copy.notes;
+  delete copy.outcomeAuditTrail;
+  delete copy.timeline;
+  if (Array.isArray(copy.attachments)) {
+    copy.attachments = copy.attachments.map((att) => {
+      if (!att || typeof att !== 'object') return att;
+      const { dataUrl, ...rest } = att;
+      return rest;
+    });
+  }
+  return copy;
+};
+
+export const compactTasksForStorage = (tasks) => (
+  Array.isArray(tasks) ? tasks.filter(Boolean).map(compactTaskForList) : []
+);
+
+export const normalizeSearchText = (value) => (
+  String(value ?? '').replace(/\s+/g, ' ').trim().toLowerCase()
+);
+
+export const buildTaskSearchableText = (task, options = {}) => {
+  if (!task || typeof task !== 'object') return '';
+  const {
+    mirageActive = false,
+    displayTitle = '',
+    displayType = '',
+    displayStatus = '',
+    formattedRound = '',
+    formattedDate = '',
+  } = options;
+
+  const fields = [
+    task.id,
+    task.candidateId,
+    task.candidateName,
+    task.candidateEmail,
+    task.title,
+    displayTitle,
+    task.position,
+    mirageActive ? '' : task.companyName,
+    task.techPerson,
+    task.codeName,
+    task.assigneeId,
+    task.status,
+    displayStatus,
+    task.interviewOutcome,
+    task.assignedSrName,
+    task.recruiterName,
+    task.creatorName,
+    task.createdByName,
+    task.teamName,
+    task.taskType,
+    displayType,
+    task.interviewRound,
+    task.interview_round,
+    formattedRound,
+    mirageActive ? '' : task.remark,
+    mirageActive ? '' : task.completionRemark,
+    task.tseNote?.text,
+    task.date,
+    task.dueDate,
+    task.interviewDateTime ? String(task.interviewDateTime).slice(0, 10) : '',
+    formattedDate,
+  ];
+
+  return normalizeSearchText(fields.filter(Boolean).join(' '));
+};
+
+export const matchesTaskSearch = (task, rawQuery, options = {}) => {
+  const query = normalizeSearchText(rawQuery);
+  if (!query) return true;
+  const searchable = buildTaskSearchableText(task, options);
+  if (!searchable) return false;
+  const tokens = query.split(' ').filter(Boolean);
+  return tokens.every((token) => searchable.includes(token));
+};
+
+export const scoreTaskSearchMatch = (task, rawQuery, options = {}) => {
+  const query = normalizeSearchText(rawQuery);
+  if (!query) return 1;
+  if (!matchesTaskSearch(task, query, options)) return -1;
+
+  const idNorm = normalizeSearchText(task?.id);
+  const candNorm = normalizeSearchText(task?.candidateName);
+  const titleNorm = normalizeSearchText(options.displayTitle || task?.title);
+
+  if (idNorm === query || candNorm === query || titleNorm === query) return 100;
+  if (candNorm.startsWith(query) || idNorm.startsWith(query) || titleNorm.startsWith(query)) return 75;
+  if (candNorm.includes(query)) return 50;
+  return 25;
+};

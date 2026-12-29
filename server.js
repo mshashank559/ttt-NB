@@ -1,6 +1,6 @@
 import express from 'express';
 import { createNetBounceOriginGuard } from './lib/netbounce-origin-guard.js';
-import { getTaskIdentityQuery } from './src/lib/taskUtils.js';
+import { compactTaskForList, getTaskIdentityQuery } from './src/lib/taskUtils.js';
 import mongoose from 'mongoose';
 import cors from 'cors';
 import dotenv from 'dotenv';
@@ -10,6 +10,7 @@ import dns from 'dns';
 import fs from 'fs';
 import multer from 'multer';
 import crypto from 'crypto';
+import zlib from 'zlib';
 
 // Fix Node.js Windows SRV DNS resolution only on Windows local environments
 if (process.platform === 'win32') {
@@ -44,15 +45,199 @@ async function getMockData() {
   return _mockDataCache;
 }
 
-// In-Memory fast cache for high-frequency dashboard queries
-let _tasksCache = { data: null, timestamp: 0 };
-let _feedbacksCache = { data: null, timestamp: 0 };
+// Shared warm snapshot caches (single-flight + version-guarded to avoid slow uncached Atlas scans)
+const SNAPSHOT_TTL_MS = 30000;
+let _tasksSnapshotCache = { data: null, timestamp: 0, promise: null, version: 0 };
+let _feedbacksSnapshotCache = { data: null, timestamp: 0, promise: null, version: 0 };
+let _usersSnapshotCache = { data: null, timestamp: 0, promise: null, version: 0 };
 
 function invalidateTasksCache() {
-  _tasksCache = { data: null, timestamp: 0 };
+  _tasksSnapshotCache.version += 1;
+  _tasksSnapshotCache.data = null;
+  _tasksSnapshotCache.timestamp = 0;
+  _tasksSnapshotCache.promise = null;
 }
 function invalidateFeedbacksCache() {
-  _feedbacksCache = { data: null, timestamp: 0 };
+  _feedbacksSnapshotCache.version += 1;
+  _feedbacksSnapshotCache.data = null;
+  _feedbacksSnapshotCache.timestamp = 0;
+  _feedbacksSnapshotCache.promise = null;
+}
+function invalidateUsersCache() {
+  _usersSnapshotCache.version += 1;
+  _usersSnapshotCache.data = null;
+  _usersSnapshotCache.timestamp = 0;
+  _usersSnapshotCache.promise = null;
+}
+
+function sendCompressedJson(req, res, payload, statusCode = 200) {
+  const json = JSON.stringify(payload);
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.setHeader('Vary', 'Accept-Encoding');
+  const acceptEncoding = String(req.headers['accept-encoding'] || '');
+  if (json.length >= 1024 && /\bgzip\b/i.test(acceptEncoding)) {
+    zlib.gzip(Buffer.from(json, 'utf8'), (err, compressed) => {
+      if (err || res.headersSent) {
+        if (!res.headersSent) res.status(statusCode).send(json);
+        return;
+      }
+      res.setHeader('Content-Encoding', 'gzip');
+      res.status(statusCode).send(compressed);
+    });
+    return;
+  }
+  res.status(statusCode).send(json);
+}
+
+async function getAllUsersSnapshot() {
+  const now = Date.now();
+  if (_usersSnapshotCache.data && (now - _usersSnapshotCache.timestamp < SNAPSHOT_TTL_MS)) {
+    return _usersSnapshotCache.data;
+  }
+  if (_usersSnapshotCache.promise) {
+    return _usersSnapshotCache.promise;
+  }
+  const fetchVersion = _usersSnapshotCache.version;
+  _usersSnapshotCache.promise = User.find({})
+    .sort({ createdAt: -1 })
+    .lean()
+    .then((users) => {
+      const normalized = users.map((u) => ({
+        ...u,
+        id: u.id || String(u._id),
+      }));
+      if (_usersSnapshotCache.version === fetchVersion) {
+        _usersSnapshotCache.data = normalized;
+        _usersSnapshotCache.timestamp = Date.now();
+      }
+      return normalized;
+    })
+    .finally(() => {
+      if (_usersSnapshotCache.promise) _usersSnapshotCache.promise = null;
+    });
+  return _usersSnapshotCache.promise;
+}
+
+async function getAllTasksSnapshot() {
+  const now = Date.now();
+  if (_tasksSnapshotCache.data && (now - _tasksSnapshotCache.timestamp < SNAPSHOT_TTL_MS)) {
+    return _tasksSnapshotCache.data;
+  }
+  if (_tasksSnapshotCache.promise) {
+    return _tasksSnapshotCache.promise;
+  }
+  const fetchVersion = _tasksSnapshotCache.version;
+  _tasksSnapshotCache.promise = Task.find({})
+    .select('-description -notes -outcomeAuditTrail -attachments.dataUrl -timeline')
+    .sort({ createdAt: -1 })
+    .lean()
+    .then((tasks) => {
+      const compacted = tasks.map(compactTaskForList);
+      if (_tasksSnapshotCache.version === fetchVersion) {
+        _tasksSnapshotCache.data = compacted;
+        _tasksSnapshotCache.timestamp = Date.now();
+      }
+      return compacted;
+    })
+    .finally(() => {
+      if (_tasksSnapshotCache.promise) _tasksSnapshotCache.promise = null;
+    });
+  return _tasksSnapshotCache.promise;
+}
+
+function upsertTaskInSnapshotCache(taskDoc) {
+  if (!taskDoc) return;
+  const compacted = compactTaskForList(taskDoc.toObject ? taskDoc.toObject() : taskDoc);
+  _tasksSnapshotCache.version += 1;
+  _tasksSnapshotCache.promise = null;
+  if (!Array.isArray(_tasksSnapshotCache.data)) {
+    _tasksSnapshotCache.data = null;
+    _tasksSnapshotCache.timestamp = 0;
+    return;
+  }
+  const targetId = String(compacted.id || '');
+  const targetMongoId = String(compacted._id || '');
+  let found = false;
+  const next = _tasksSnapshotCache.data.map((existing) => {
+    const same = (targetMongoId && String(existing._id || '') === targetMongoId) ||
+      (targetId && String(existing.id || '') === targetId);
+    if (same) {
+      found = true;
+      return { ...existing, ...compacted };
+    }
+    return existing;
+  });
+  _tasksSnapshotCache.data = found ? next : [compacted, ...next];
+  _tasksSnapshotCache.timestamp = Date.now();
+}
+
+function removeTaskFromSnapshotCache(targetId, mongoId) {
+  const idStr = String(targetId || '');
+  const mongoStr = String(mongoId || '');
+  _tasksSnapshotCache.version += 1;
+  _tasksSnapshotCache.promise = null;
+  if (!Array.isArray(_tasksSnapshotCache.data)) {
+    _tasksSnapshotCache.data = null;
+    _tasksSnapshotCache.timestamp = 0;
+    return;
+  }
+  _tasksSnapshotCache.data = _tasksSnapshotCache.data.filter((existing) => {
+    if (mongoStr && String(existing._id || '') === mongoStr) return false;
+    if (idStr && (String(existing.id || '') === idStr || String(existing._id || '') === idStr)) return false;
+    return true;
+  });
+  _tasksSnapshotCache.timestamp = Date.now();
+}
+
+async function getAllFeedbacksSnapshot() {
+  const now = Date.now();
+  if (_feedbacksSnapshotCache.data && (now - _feedbacksSnapshotCache.timestamp < SNAPSHOT_TTL_MS)) {
+    return _feedbacksSnapshotCache.data;
+  }
+  if (_feedbacksSnapshotCache.promise) {
+    return _feedbacksSnapshotCache.promise;
+  }
+  const fetchVersion = _feedbacksSnapshotCache.version;
+  _feedbacksSnapshotCache.promise = Feedback.find({})
+    .sort({ createdAt: -1 })
+    .lean()
+    .then((feedbacks) => {
+      if (_feedbacksSnapshotCache.version === fetchVersion) {
+        _feedbacksSnapshotCache.data = feedbacks;
+        _feedbacksSnapshotCache.timestamp = Date.now();
+      }
+      return feedbacks;
+    })
+    .finally(() => {
+      if (_feedbacksSnapshotCache.promise) _feedbacksSnapshotCache.promise = null;
+    });
+  return _feedbacksSnapshotCache.promise;
+}
+
+function upsertFeedbackInSnapshotCache(fbDoc) {
+  if (!fbDoc) return;
+  const cleanFb = fbDoc.toObject ? fbDoc.toObject() : fbDoc;
+  _feedbacksSnapshotCache.version += 1;
+  _feedbacksSnapshotCache.promise = null;
+  if (!Array.isArray(_feedbacksSnapshotCache.data)) {
+    _feedbacksSnapshotCache.data = null;
+    _feedbacksSnapshotCache.timestamp = 0;
+    return;
+  }
+  const targetId = String(cleanFb.id || '');
+  const targetMongoId = String(cleanFb._id || '');
+  let found = false;
+  const next = _feedbacksSnapshotCache.data.map((existing) => {
+    const same = (targetMongoId && String(existing._id || '') === targetMongoId) ||
+      (targetId && String(existing.id || '') === targetId);
+    if (same) {
+      found = true;
+      return { ...existing, ...cleanFb };
+    }
+    return existing;
+  });
+  _feedbacksSnapshotCache.data = found ? next : [cleanFb, ...next];
+  _feedbacksSnapshotCache.timestamp = Date.now();
 }
 
 // -------------------------------------------------------------
@@ -166,6 +351,8 @@ const connectMongo = () => {
       isConnecting = false;
       console.log('✅ Connected to MongoDB Atlas (Mumbai Region - TTT-Database)');
       Task.init().catch(err => console.warn('⚠️ Task index initialization warning:', err.message));
+      Feedback.init().catch(err => console.warn('⚠️ Feedback index initialization warning:', err.message));
+      User.init().catch(err => console.warn('⚠️ User index initialization warning:', err.message));
       seedDatabaseIfEmpty();
     })
     .catch((err) => {
@@ -240,11 +427,22 @@ const TaskSchema = new mongoose.Schema({
   externalCreator: { type: String, default: '' },
   externalCreatorId: { type: String, default: '' },
   creatorName: { type: String, default: '' },
+  createdByName: { type: String, default: '' },
+  createdByEmail: { type: String, default: '' },
+  creatorEmail: { type: String, default: '' },
   interviewRound: { type: String, default: null },
   interview_round: { type: String, default: null },
   feedbackLinkGenerated: { type: Boolean, default: false },
   feedbackLinkUrl: { type: String, default: '' },
 }, { timestamps: true });
+
+TaskSchema.index({ createdAt: -1 });
+TaskSchema.index({ isExternal: 1, createdAt: -1 });
+TaskSchema.index({ teamId: 1, createdAt: -1 });
+TaskSchema.index({ assigneeId: 1, createdAt: -1 });
+TaskSchema.index({ assignedSrId: 1, createdAt: -1 });
+TaskSchema.index({ createdById: 1, createdAt: -1 });
+TaskSchema.index({ status: 1, date: 1 });
 
 const FeedbackSchema = new mongoose.Schema({
   id: { type: String, required: true, unique: true },
@@ -291,6 +489,12 @@ const FeedbackSchema = new mongoose.Schema({
     timestamp: String,
   },
 }, { timestamps: true });
+
+FeedbackSchema.index({ createdAt: -1 });
+FeedbackSchema.index({ taskId: 1 });
+FeedbackSchema.index({ isExternal: 1, createdAt: -1 });
+FeedbackSchema.index({ teamId: 1, createdAt: -1 });
+FeedbackSchema.index({ pocId: 1, createdAt: -1 });
 
 const SlaTicketSchema = new mongoose.Schema({
   id: { type: String, required: true, unique: true },
@@ -616,6 +820,9 @@ app.post('/api/clean-reset-database', async (req, res) => {
       }
     }
     const currentUsers = await User.find({});
+    invalidateTasksCache();
+    invalidateFeedbacksCache();
+    invalidateUsersCache();
     res.json({
       success: true,
       message: 'Database cleaned! Fake business records removed. All user accounts and roles preserved.',
@@ -634,6 +841,8 @@ app.post('/api/seed', async (req, res) => {
     await Feedback.deleteMany({});
     if (INITIAL_TASKS.length > 0) await Task.insertMany(INITIAL_TASKS);
     if (INITIAL_FEEDBACK_RECORDS.length > 0) await Feedback.insertMany(INITIAL_FEEDBACK_RECORDS);
+    invalidateTasksCache();
+    invalidateFeedbacksCache();
     res.json({ success: true, message: 'Database reset & seeded successfully!' });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
@@ -705,15 +914,25 @@ async function resolveRequesterContext(req, bodyOverride = null) {
   let dbUser = null;
   if (userId) {
     const cleanLower = userId.toLowerCase();
-    dbUser = await User.findOne({
-      $or: [
-        { id: userId },
-        { empId: userId },
-        { tttNbId: userId },
-        { email: cleanLower },
-        ...(mongoose.Types.ObjectId.isValid(userId) ? [{ _id: userId }] : []),
-      ]
-    }).lean();
+    const allUsers = await getAllUsersSnapshot().catch(() => []);
+    dbUser = allUsers.find((u) => (
+      u.id === userId ||
+      u.empId === userId ||
+      u.tttNbId === userId ||
+      (u.email && u.email.toLowerCase() === cleanLower) ||
+      (u._id && String(u._id) === userId)
+    )) || null;
+    if (!dbUser) {
+      dbUser = await User.findOne({
+        $or: [
+          { id: userId },
+          { empId: userId },
+          { tttNbId: userId },
+          { email: cleanLower },
+          ...(mongoose.Types.ObjectId.isValid(userId) ? [{ _id: userId }] : []),
+        ]
+      }).lean();
+    }
   }
 
   const effectiveUser = dbUser
@@ -732,17 +951,15 @@ async function resolveRequesterContext(req, bodyOverride = null) {
 // ----------------- USERS ENDPOINTS -----------------
 app.get('/api/users', async (req, res) => {
   try {
-    const { role: requesterRole, effectiveTeamId } = await resolveRequesterContext(req);
-    let query = {};
+    const [{ role: requesterRole, effectiveTeamId }, allUsers] = await Promise.all([
+      resolveRequesterContext(req),
+      getAllUsersSnapshot(),
+    ]);
+    let normalized = allUsers.map((u) => ({ ...u, id: u.id || String(u._id) }));
     // TSM can ONLY view TSE and TSM users
     if (requesterRole === 'tsm') {
-      query = { role: { $in: ['tse', 'tsm'] } };
+      normalized = normalized.filter((u) => u.role === 'tse' || u.role === 'tsm');
     }
-    const users = await User.find(query).sort({ createdAt: -1 }).lean();
-    let normalized = users.map(u => ({
-      ...u,
-      id: u.id || String(u._id),
-    }));
 
     // Strict Marketing team isolation on user roster when requesterRole is marketing_tl / marketing_sr
     if ((requesterRole === 'marketing_tl' || requesterRole === 'marketing_sr') && effectiveTeamId) {
@@ -755,7 +972,7 @@ app.get('/api/users', async (req, res) => {
       });
     }
 
-    res.json(normalized);
+    sendCompressedJson(req, res, normalized);
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -807,6 +1024,7 @@ app.post('/api/users', async (req, res) => {
 
     const cleanUser = savedUser.toObject ? savedUser.toObject() : savedUser;
     cleanUser.id = cleanUser.id || String(cleanUser._id);
+    invalidateUsersCache();
 
     try {
       broadcastRealtime('USER_CREATED', cleanUser);
@@ -913,6 +1131,7 @@ app.put('/api/users/:id', async (req, res) => {
 
     const cleanUser = user.toObject ? user.toObject() : user;
     cleanUser.id = cleanUser.id || String(cleanUser._id);
+    invalidateUsersCache();
 
     try {
       broadcastRealtime('USER_UPDATED', cleanUser);
@@ -951,6 +1170,7 @@ app.delete('/api/users/:id', async (req, res) => {
 
     const result = await User.findOneAndDelete(userQuery);
     if (result) {
+      invalidateUsersCache();
       const cleanDeleted = result.toObject ? result.toObject() : result;
       try {
         broadcastRealtime('USER_DELETED', { id: cleanDeleted.id || String(cleanDeleted._id), _id: cleanDeleted._id, email: cleanDeleted.email });
@@ -969,6 +1189,7 @@ const VALID_TEAMS = ['team-mukesh', 'team-shivam'];
 app.post('/api/sync-marketing-srs', async (req, res) => {
   try {
     await syncMarketingSrUsersInternal();
+    invalidateUsersCache();
     const srs = await User.find({ role: 'marketing_sr' });
     res.json({ success: true, count: srs.length, users: srs });
   } catch (err) {
@@ -979,122 +1200,114 @@ app.post('/api/sync-marketing-srs', async (req, res) => {
 // ----------------- TASKS ENDPOINTS -----------------
 app.get('/api/tasks', async (req, res) => {
   try {
-    const { role, userId, teamId } = req.query;
-    const isGeneralQuery = !role && !userId && !teamId;
-    const now = Date.now();
-    if (isGeneralQuery && _tasksCache.data && (now - _tasksCache.timestamp < 8000)) {
-      return res.json(_tasksCache.data);
-    }
+    const { role, userId } = req.query;
+    const [
+      allTasksSnapshot,
+      allUsers,
+      { sortTasksByInterviewPriority, TSE_CODE_NAMES, TSM_CODE_NAMES, doesRecordBelongToTeam, isExternalRecord },
+      { effectiveUser, effectiveTeamId },
+      sagaEnabled,
+    ] = await Promise.all([
+      getAllTasksSnapshot(),
+      getAllUsersSnapshot(),
+      getMockData(),
+      resolveRequesterContext(req),
+      getCandidateSagaEnabled(),
+    ]);
 
-    const { sortTasksByInterviewPriority, TSE_CODE_NAMES, TSM_CODE_NAMES, doesRecordBelongToTeam, isExternalRecord } = await getMockData();
-    const { effectiveUser, effectiveTeamId } = await resolveRequesterContext(req);
-    const allUsers = (role === 'marketing_tl' || role === 'marketing_sr' || role === 'recruiter')
-      ? await User.find({}, 'id _id empId tttNbId name email role teamId teamName teamLeadId').lean()
-      : [];
-
-    let filter = {};
+    const escapeRegex = (value) => String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    let tasks = allTasksSnapshot;
 
     if (role === 'tse' && userId) {
-      filter = { $or: [{ assigneeId: userId }, { techPerson: { $regex: new RegExp(userId, 'i') } }] };
+      const tseRegex = new RegExp(escapeRegex(userId), 'i');
+      tasks = tasks.filter(
+        (t) => t.assigneeId === userId || (t.techPerson && tseRegex.test(String(t.techPerson)))
+      );
     } else if (role === 'marketing_tl') {
-      // Strictly exclude external tasks; team scoping is enforced below via doesRecordBelongToTeam
-      filter = { isExternal: { $ne: true } };
+      tasks = effectiveTeamId
+        ? tasks.filter((t) => t.isExternal !== true && doesRecordBelongToTeam(t, effectiveTeamId, allUsers))
+        : [];
     } else if (role === 'marketing_sr' || role === 'recruiter') {
-      if (userId) {
-        const srUser = effectiveUser || await User.findOne({
-          $or: [{ id: userId }, { empId: userId }, { tttNbId: userId }, { name: userId }]
-        }).lean();
-        const userIds = [userId];
+      if (!userId) {
+        tasks = [];
+      } else {
+        const srUser = effectiveUser || allUsers.find((u) => (
+          u.id === userId || u.empId === userId || u.tttNbId === userId || u.name === userId
+        ));
+        const userIdSet = new Set([String(userId)]);
         if (srUser) {
-          if (srUser.id) userIds.push(srUser.id);
-          if (srUser.empId) userIds.push(srUser.empId);
-          if (srUser.tttNbId) userIds.push(srUser.tttNbId);
+          [srUser.id, srUser._id && String(srUser._id), srUser.email, srUser.empId, srUser.tttNbId]
+            .filter(Boolean)
+            .forEach((value) => userIdSet.add(String(value)));
         }
         const namePatterns = [];
+        if (!String(userId).includes('@')) namePatterns.push(String(userId));
         if (srUser?.name) {
           namePatterns.push(srUser.name.trim());
           const nameParts = srUser.name.trim().split(/\s+/);
           if (nameParts.length >= 2) {
             namePatterns.push(`${nameParts[0]} ${nameParts[nameParts.length - 1]}`);
           }
-        } else {
-          namePatterns.push(userId);
         }
+        const uniqueNamePatterns = [...new Set(namePatterns.filter(Boolean))];
+        const nameRegex = uniqueNamePatterns.length
+          ? new RegExp(`^(?:${uniqueNamePatterns.map(escapeRegex).join('|')})$`, 'i')
+          : null;
+        const ownerEmail = srUser?.email || (String(userId).includes('@') ? String(userId) : '');
+        const emailRegex = ownerEmail ? new RegExp(`^${escapeRegex(ownerEmail)}$`, 'i') : null;
 
-        const nameRegex = new RegExp(namePatterns.map(p => p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'), 'i');
-
-        filter = {
-          isExternal: { $ne: true },
-          $or: [
-            { assignedSrId: { $in: userIds } },
-            { pocId: { $in: userIds } },
-            { createdById: { $in: userIds } },
-            { recruiterName: nameRegex },
-            { assignedSrName: nameRegex }
-          ]
-        };
-      } else {
-        filter = { _id: null };
+        tasks = tasks.filter((t) => {
+          if (t.isExternal === true || isExternalRecord(t)) return false;
+          if (effectiveTeamId && !doesRecordBelongToTeam(t, effectiveTeamId, allUsers)) return false;
+          const idMatch =
+            (t.assignedSrId && userIdSet.has(String(t.assignedSrId))) ||
+            (t.pocId && userIdSet.has(String(t.pocId))) ||
+            (t.createdById && userIdSet.has(String(t.createdById)));
+          if (idMatch) return true;
+          const nameMatch = Boolean(nameRegex && (
+            (t.creatorName && nameRegex.test(String(t.creatorName).trim())) ||
+            (t.createdByName && nameRegex.test(String(t.createdByName).trim())) ||
+            (t.recruiterName && nameRegex.test(String(t.recruiterName).trim())) ||
+            (t.assignedSrName && nameRegex.test(String(t.assignedSrName).trim()))
+          ));
+          if (nameMatch) return true;
+          return Boolean(emailRegex && (
+            (t.assignedSrEmail && emailRegex.test(String(t.assignedSrEmail).trim())) ||
+            (t.createdByEmail && emailRegex.test(String(t.createdByEmail).trim())) ||
+            (t.creatorEmail && emailRegex.test(String(t.creatorEmail).trim()))
+          ));
+        });
       }
     } else if (role === 'external_user') {
-      filter = {
-        isExternal: true,
-        $or: [
-          { createdById: userId },
-          { externalCreatorId: userId },
-          { externalCreator: 'Manpatel' },
-          { creatorName: 'Manpatel' },
-          { recruiterName: 'Manpatel' },
-          { isExternal: true },
-        ],
-      };
+      tasks = tasks.filter((t) => t.isExternal === true || isExternalRecord(t));
     }
 
-    let tasks = await Task.find(filter).sort({ createdAt: -1 }).lean();
-
-    // Strict Team Isolation Enforcement for Marketing TL / SR / External
-    if (role === 'marketing_tl') {
-      tasks = effectiveTeamId
-        ? tasks.filter(t => doesRecordBelongToTeam(t, effectiveTeamId, allUsers))
-        : [];
-    } else if ((role === 'marketing_sr' || role === 'recruiter') && effectiveTeamId) {
-      tasks = tasks.filter(t => !isExternalRecord(t) && doesRecordBelongToTeam(t, effectiveTeamId, allUsers));
-    }
-
-    // Server-side identity privacy: never expose TSE/TSM real names to Marketing roles
-    if (role === 'marketing_tl' || role === 'marketing_sr') {
-      tasks = tasks.map(obj => {
+    // Clone shallow objects before applying role/Mirage projection so cached snapshot never mutates
+    const maskForMarketing = role === 'marketing_tl' || role === 'marketing_sr';
+    tasks = tasks.map((item) => {
+      const obj = { ...item };
+      if (maskForMarketing) {
         const tseCode = obj.codeName || (TSE_CODE_NAMES && TSE_CODE_NAMES[obj.techPerson]) || 'Code Name Unassigned';
         obj.techPerson = tseCode;
         if (Array.isArray(obj.timeline)) {
-          obj.timeline = obj.timeline.map(tl => ({
+          obj.timeline = obj.timeline.map((tl) => ({
             ...tl,
             by: (TSM_CODE_NAMES && TSM_CODE_NAMES[tl.by]) || (TSE_CODE_NAMES && TSE_CODE_NAMES[tl.by]) || tl.by,
           }));
         }
-        return obj;
-      });
-    }
+      }
+      if (!sagaEnabled) {
+        delete obj.candidateFeedback;
+        delete obj.feedbackLinkGenerated;
+        delete obj.feedbackLinkUrl;
+      }
+      return obj;
+    });
 
     // Sort with Global Task Panel Sorting & Upcoming Task Prioritization engine
     tasks = sortTasksByInterviewPriority(tasks);
 
-    const sagaEnabled = await getCandidateSagaEnabled();
-    if (!sagaEnabled) {
-      tasks = tasks.map(obj => {
-        const copy = { ...obj };
-        delete copy.candidateFeedback;
-        delete copy.feedbackLinkGenerated;
-        delete copy.feedbackLinkUrl;
-        return copy;
-      });
-    }
-
-    if (isGeneralQuery && sagaEnabled) {
-      _tasksCache = { data: tasks, timestamp: Date.now() };
-    }
-
-    res.json(tasks);
+    sendCompressedJson(req, res, tasks);
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -1152,6 +1365,10 @@ app.post('/api/tasks', async (req, res) => {
       taskData.assignedSrName = taskData.assignedSrName || 'Manpatel';
       taskData.assignedSrEmail = taskData.assignedSrEmail || 'manpatel@external.com';
     }
+
+    if (!taskData.createdByName && taskData.creatorName) taskData.createdByName = taskData.creatorName;
+    if (!taskData.createdByEmail && taskData.creatorEmail) taskData.createdByEmail = taskData.creatorEmail;
+    if (!taskData.creatorEmail && taskData.createdByEmail) taskData.creatorEmail = taskData.createdByEmail;
 
     // Helper to calculate next available ID
     const getNextTaskId = async () => {
@@ -1264,16 +1481,41 @@ app.post('/api/tasks', async (req, res) => {
           marketingReview: null,
         });
         await linkedFeedback.save();
+        upsertFeedbackInSnapshotCache(linkedFeedback);
       }
     } catch (fbErr) {
       console.warn('Auto feedback creation notice:', fbErr.message);
     }
 
-    invalidateTasksCache();
-    broadcastRealtime('TASK_CREATED', task);
-    res.status(201).json({ task, linkedFeedbackId: feedbackId });
+    const cleanCreatedTask = task.toObject ? task.toObject() : task;
+    upsertTaskInSnapshotCache(cleanCreatedTask);
+    broadcastRealtime('TASK_CREATED', cleanCreatedTask);
+    res.status(201).json({ task: cleanCreatedTask, linkedFeedbackId: feedbackId });
   } catch (err) {
     console.error('Error creating task:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.get('/api/tasks/:id', async (req, res) => {
+  try {
+    const targetId = req.params.id;
+    const task = await Task.findOne(
+      getTaskIdentityQuery(targetId, mongoose.Types.ObjectId.isValid(targetId))
+    ).lean();
+    if (!task) return res.status(404).json({ error: 'Task not found' });
+
+    const { role, effectiveUser } = await resolveRequesterContext(req);
+    const currentRole = role || effectiveUser?.role || '';
+    const [{ filterAuthorizedData }, allUsers, allTasks] = await Promise.all([
+      getMockData(),
+      getAllUsersSnapshot(),
+      getAllTasksSnapshot(),
+    ]);
+    const authorized = filterAuthorizedData([task], effectiveUser, currentRole, allUsers, allTasks);
+    if (!authorized.length) return res.status(403).json({ error: 'Unauthorized' });
+    sendCompressedJson(req, res, authorized[0]);
+  } catch (err) {
     res.status(500).json({ error: err.message });
   }
 });
@@ -1387,14 +1629,16 @@ app.put('/api/tasks/:id', async (req, res) => {
     }
 
     if (Object.keys(feedbackPatch).length > 0) {
-      await Feedback.findOneAndUpdate(
+      const updatedFb = await Feedback.findOneAndUpdate(
         { $or: [{ id: `fb-task-${updated.id}` }, { taskId: updated.id }] },
-        { $set: feedbackPatch }
+        { $set: feedbackPatch },
+        { new: true }
       );
+      if (updatedFb) upsertFeedbackInSnapshotCache(updatedFb);
     }
 
-    invalidateTasksCache();
     const cleanUpdated = updated.toObject ? updated.toObject() : updated;
+    upsertTaskInSnapshotCache(cleanUpdated);
     broadcastRealtime('TASK_UPDATED', cleanUpdated);
     res.json(cleanUpdated);
   } catch (err) {
@@ -1409,15 +1653,27 @@ app.put('/api/tasks/:id/outcome', async (req, res) => {
       return res.status(400).json({ error: 'Valid Task ID is required for updating outcome.' });
     }
     const { outcome, outcomeAuditTrail } = req.body;
-    const patch = { interviewOutcome: outcome };
-    if (outcomeAuditTrail) patch.outcomeAuditTrail = outcomeAuditTrail;
     const taskQuery = mongoose.Types.ObjectId.isValid(targetId)
       ? { $or: [{ id: targetId }, { _id: targetId }] }
       : { id: targetId };
+    const patch = { interviewOutcome: outcome };
+    if (Array.isArray(outcomeAuditTrail) && outcomeAuditTrail.length > 0) {
+      const existingDoc = await Task.findOne(taskQuery, 'outcomeAuditTrail').lean();
+      const existingTrail = Array.isArray(existingDoc?.outcomeAuditTrail) ? existingDoc.outcomeAuditTrail : [];
+      const merged = [...existingTrail];
+      outcomeAuditTrail.forEach((entry) => {
+        if (!entry) return;
+        const dup = merged.some(
+          (item) => item && item.at === entry.at && item.outcome === entry.outcome && item.by === entry.by
+        );
+        if (!dup) merged.push(entry);
+      });
+      patch.outcomeAuditTrail = merged;
+    }
     const updated = await Task.findOneAndUpdate(taskQuery, { $set: patch }, { new: true });
     if (!updated) return res.status(404).json({ error: 'Task not found' });
-    invalidateTasksCache();
     const cleanUpdated = updated.toObject ? updated.toObject() : updated;
+    upsertTaskInSnapshotCache(cleanUpdated);
     broadcastRealtime('TASK_UPDATED', cleanUpdated);
     res.json(cleanUpdated);
   } catch (err) {
@@ -1432,7 +1688,7 @@ app.delete('/api/tasks/:id', async (req, res) => {
       getTaskIdentityQuery(targetId, mongoose.Types.ObjectId.isValid(targetId))
     );
     if (!deleted) return res.status(404).json({ error: 'Task not found' });
-    invalidateTasksCache();
+    removeTaskFromSnapshotCache(deleted.id || targetId, deleted._id);
     broadcastRealtime('TASK_DELETED', { id: deleted.id, _id: deleted._id });
     res.json({ success: true, id: deleted.id, _id: deleted._id, message: 'Task deleted successfully. Feedback and audit records preserved.' });
   } catch (err) {
@@ -1585,8 +1841,8 @@ app.put('/api/tasks/:id/unassign', async (req, res) => {
       { returnDocument: 'after' }
     );
     if (!updated) return res.status(404).json({ error: 'Task not found' });
-    invalidateTasksCache();
     const cleanUpdated = updated.toObject ? updated.toObject() : updated;
+    upsertTaskInSnapshotCache(cleanUpdated);
     broadcastRealtime('TASK_UNASSIGNED', cleanUpdated);
     res.json(cleanUpdated);
   } catch (err) {
@@ -1597,33 +1853,43 @@ app.put('/api/tasks/:id/unassign', async (req, res) => {
 // ----------------- FEEDBACKS ENDPOINTS -----------------
 app.get('/api/feedbacks', async (req, res) => {
   try {
-    const { role, userId, teamId } = req.query;
-    const isGeneralQuery = !role && !userId && !teamId;
-    const now = Date.now();
-    if (isGeneralQuery && _feedbacksCache.data && (now - _feedbacksCache.timestamp < 8000)) {
-      return res.json(_feedbacksCache.data);
-    }
+    const { role, userId } = req.query;
+    const [
+      allFeedbacksSnapshot,
+      allTasksSnapshot,
+      allUsers,
+      { TECH_SUPPORT_TEAM, TSE_IDS, TSM_IDS, getTseRealName, doesRecordBelongToTeam, isExternalRecord },
+      { effectiveUser, effectiveTeamId },
+      sagaEnabled,
+    ] = await Promise.all([
+      getAllFeedbacksSnapshot(),
+      getAllTasksSnapshot(),
+      getAllUsersSnapshot(),
+      getMockData(),
+      resolveRequesterContext(req),
+      getCandidateSagaEnabled(),
+    ]);
 
-    const { TECH_SUPPORT_TEAM, TSE_IDS, TSM_IDS, getTseRealName, doesRecordBelongToTeam, isExternalRecord } = await getMockData();
-    const { effectiveUser, effectiveTeamId } = await resolveRequesterContext(req);
-    const allUsers = (role === 'marketing_tl' || role === 'marketing_sr' || role === 'recruiter')
-      ? await User.find({}, 'id _id empId tttNbId name email role teamId teamName teamLeadId').lean()
-      : [];
-
-    let filter = {};
+    const escapeRegex = (value) => String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    let feedbacks = allFeedbacksSnapshot;
 
     if (role === 'tse' && userId) {
-      filter = { $or: [{ techSupportId: userId }, { employeeName: { $regex: new RegExp(userId, 'i') } }] };
+      const tseRegex = new RegExp(escapeRegex(userId), 'i');
+      feedbacks = feedbacks.filter(
+        (fb) => fb.techSupportId === userId || (fb.employeeName && tseRegex.test(String(fb.employeeName)))
+      );
     } else if (role === 'marketing_sr' || role === 'recruiter') {
-      if (userId) {
-        const srUser = effectiveUser || await User.findOne({
-          $or: [{ id: userId }, { empId: userId }, { tttNbId: userId }, { name: userId }]
-        }).lean();
-        const userIds = [userId];
+      if (!userId) {
+        feedbacks = [];
+      } else {
+        const srUser = effectiveUser || allUsers.find((u) => (
+          u.id === userId || u.empId === userId || u.tttNbId === userId || u.name === userId
+        ));
+        const userIdSet = new Set([String(userId)]);
         if (srUser) {
-          if (srUser.id) userIds.push(srUser.id);
-          if (srUser.empId) userIds.push(srUser.empId);
-          if (srUser.tttNbId) userIds.push(srUser.tttNbId);
+          if (srUser.id) userIdSet.add(String(srUser.id));
+          if (srUser.empId) userIdSet.add(String(srUser.empId));
+          if (srUser.tttNbId) userIdSet.add(String(srUser.tttNbId));
         }
         const namePatterns = [];
         if (srUser?.name) {
@@ -1633,57 +1899,32 @@ app.get('/api/feedbacks', async (req, res) => {
             namePatterns.push(`${nameParts[0]} ${nameParts[nameParts.length - 1]}`);
           }
         } else {
-          namePatterns.push(userId);
+          namePatterns.push(String(userId));
         }
+        const nameRegex = new RegExp(namePatterns.map(escapeRegex).join('|'), 'i');
 
-        const nameRegex = new RegExp(namePatterns.map(p => p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'), 'i');
-
-        filter = {
-          isExternal: { $ne: true },
-          $or: [
-            { pocId: { $in: userIds } },
-            { assignedSrId: { $in: userIds } },
-            { recruiterName: nameRegex },
-            { assignedSrName: nameRegex }
-          ]
-        };
-      } else {
-        filter = { _id: null };
+        feedbacks = feedbacks.filter((fb) => {
+          if (fb.isExternal === true) return false;
+          return (
+            (fb.pocId && userIdSet.has(String(fb.pocId))) ||
+            (fb.assignedSrId && userIdSet.has(String(fb.assignedSrId))) ||
+            (fb.recruiterName && nameRegex.test(String(fb.recruiterName))) ||
+            (fb.assignedSrName && nameRegex.test(String(fb.assignedSrName)))
+          );
+        });
       }
     } else if (role === 'marketing_tl') {
-      // Strictly exclude external feedbacks; enforce exact team isolation after linkedTask enrichment
-      filter = { isExternal: { $ne: true } };
+      feedbacks = feedbacks.filter((fb) => fb.isExternal !== true);
     } else if (role === 'external_user') {
-      filter = {
-        isExternal: true,
-        $or: [
-          { externalCreatorId: userId },
-          { externalCreator: 'Manpatel' },
-          { recruiterName: 'Manpatel' },
-          { isExternal: true },
-        ],
-      };
+      feedbacks = feedbacks.filter((fb) => fb.isExternal === true);
     }
 
-    let feedbacks = await Feedback.find(filter).sort({ createdAt: -1 }).lean();
-
-    const taskIds = feedbacks
-      .map(fb => fb.taskId || (fb.id ? fb.id.replace('fb-task-', '') : ''))
-      .filter(Boolean);
-
-    const relevantTasks = taskIds.length > 0
-      ? await Task.find(
-        { id: { $in: taskIds } },
-        'id teamId teamName teamLeadId recruiterName assignedSrId assignedSrName pocId techPerson codeName assigneeId candidateName isExternal taskSource taskClassification createdById creatorName externalCreator externalCreatorId'
-      ).lean()
-      : [];
-
     const taskMap = new Map();
-    relevantTasks.forEach(t => {
+    allTasksSnapshot.forEach((t) => {
       if (t.id) taskMap.set(t.id, t);
     });
 
-    feedbacks = feedbacks.map(fb => {
+    feedbacks = feedbacks.map((fb) => {
       const obj = { ...fb };
       const rawTaskId = obj.taskId || (obj.id ? obj.id.replace('fb-task-', '') : '');
       const linkedTask = rawTaskId ? taskMap.get(rawTaskId) : null;
@@ -1746,32 +1987,23 @@ app.get('/api/feedbacks', async (req, res) => {
         obj.techSupportEmail = 'techsupport@netbounceplacement.com';
       }
 
+      if (!sagaEnabled) {
+        delete obj.candidateFeedback;
+      }
+
       return obj;
     });
 
     // Strict Team Isolation Enforcement after linkedTask enrichment
     if (role === 'marketing_tl') {
       feedbacks = effectiveTeamId
-        ? feedbacks.filter(fb => doesRecordBelongToTeam(fb, effectiveTeamId, allUsers, relevantTasks))
+        ? feedbacks.filter(fb => doesRecordBelongToTeam(fb, effectiveTeamId, allUsers, allTasksSnapshot))
         : [];
     } else if ((role === 'marketing_sr' || role === 'recruiter') && effectiveTeamId) {
-      feedbacks = feedbacks.filter(fb => !isExternalRecord(fb) && doesRecordBelongToTeam(fb, effectiveTeamId, allUsers, relevantTasks));
+      feedbacks = feedbacks.filter(fb => !isExternalRecord(fb) && doesRecordBelongToTeam(fb, effectiveTeamId, allUsers, allTasksSnapshot));
     }
 
-    const sagaEnabled = await getCandidateSagaEnabled();
-    if (!sagaEnabled) {
-      feedbacks = feedbacks.map(obj => {
-        const copy = { ...obj };
-        delete copy.candidateFeedback;
-        return copy;
-      });
-    }
-
-    if (isGeneralQuery && sagaEnabled) {
-      _feedbacksCache = { data: feedbacks, timestamp: Date.now() };
-    }
-
-    res.json(feedbacks);
+    sendCompressedJson(req, res, feedbacks);
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -1884,7 +2116,7 @@ app.post('/api/feedbacks', async (req, res) => {
       }
     }
 
-    invalidateFeedbacksCache();
+    upsertFeedbackInSnapshotCache(feedback);
     broadcastRealtime('FEEDBACK_CREATED', feedback);
     res.status(201).json(feedback);
   } catch (err) {
@@ -1981,8 +2213,7 @@ app.put('/api/feedbacks/:id/candidate', async (req, res) => {
       }
     }
 
-    invalidateTasksCache();
-    invalidateFeedbacksCache();
+    upsertFeedbackInSnapshotCache(updated);
     broadcastRealtime('FEEDBACK_UPDATED', updated);
     res.json(updated);
   } catch (err) {
@@ -2017,8 +2248,7 @@ app.put('/api/feedbacks/:id/marketing', async (req, res) => {
       { new: true }
     );
     if (!updated) return res.status(404).json({ error: 'Feedback record not found' });
-    invalidateTasksCache();
-    invalidateFeedbacksCache();
+    upsertFeedbackInSnapshotCache(updated);
     broadcastRealtime('FEEDBACK_UPDATED', updated);
     res.json(updated);
   } catch (err) {
@@ -2135,32 +2365,6 @@ app.delete('/api/sla-tickets/:id', async (req, res) => {
     const deleted = await SlaTicket.findOneAndDelete({ id: req.params.id });
     if (!deleted) return res.status(404).json({ error: 'SLA Ticket not found' });
     res.json({ message: 'Deleted SLA Ticket', id: req.params.id });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-});
-
-// ----------------- INTERVIEW OUTCOME ENDPOINT (Milestone 6) -----------------
-app.put('/api/tasks/:id/outcome', async (req, res) => {
-  try {
-    const { outcome } = req.body;
-    const targetId = req.params.id;
-    if (!targetId || targetId === 'undefined') {
-      return res.status(400).json({ error: 'Valid Task ID is required for unassign.' });
-    }
-    const taskQuery = mongoose.Types.ObjectId.isValid(targetId)
-      ? { $or: [{ id: targetId }, { _id: targetId }] }
-      : { id: targetId };
-    const updated = await Task.findOneAndUpdate(
-      taskQuery,
-      { $set: { interviewOutcome: outcome } },
-      { new: true }
-    );
-    if (!updated) return res.status(404).json({ error: 'Task not found' });
-    invalidateTasksCache();
-    const cleanUpdated = updated.toObject ? updated.toObject() : updated;
-    broadcastRealtime('TASK_UPDATED', cleanUpdated);
-    res.json(cleanUpdated);
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

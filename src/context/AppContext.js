@@ -28,7 +28,24 @@ import {
   resolveMarketingTeamName,
 } from '../data/mockData';
 import { DEFAULT_AVATAR } from '../data/avatars';
-import { createTaskClientId, dedupeTasks, isSameTask, removeTaskByIdentity } from '../lib/taskUtils';
+import { createTaskClientId, dedupeTasks, isSameTask, removeTaskByIdentity, compactTasksForStorage } from '../lib/taskUtils';
+
+const fetchWithTimeout = async (url, options = {}, timeoutMs = 25000) => {
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...options, signal: controller.signal });
+  } finally {
+    clearTimeout(timeoutId);
+  }
+};
+
+const persistTasksToStorage = (tasksList) => {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem('ttt_tasks', JSON.stringify(compactTasksForStorage(tasksList)));
+  } catch (e) {}
+};
 
 const AppCtx = createContext(null);
 
@@ -208,6 +225,8 @@ export const AppProvider = ({ children }) => {
   const deletingTaskIdsRef = useRef(new Set());
   const deletedUserIdsRef = useRef(new Set(['u-1795645061682']));
   const isFetchingRef = useRef(false);
+  const fetchSeqRef = useRef(0);
+  const lastAppliedTaskSeqRef = useRef(0);
   const pollCountRef = useRef(0);
   const syncBusRef = useRef(null);
   const recentlyUpdatedTaskMap = useRef(new Map());
@@ -265,23 +284,40 @@ export const AppProvider = ({ children }) => {
         recruiterName: payload.recruiterName || 'Manpatel',
       } : payload;
 
+      [normalized.id, normalized._id].filter(Boolean).forEach(value => {
+        const key = String(value);
+        const existing = recentlyUpdatedTaskMap.current.get(key);
+        recentlyUpdatedTaskMap.current.set(key, {
+          patch: { ...(existing?.patch || {}), ...normalized, _optimistic: false },
+          timestamp: Date.now(),
+        });
+      });
+
       setTasks(prev => {
         const existing = prev.find(task => isSameTask(task, normalized));
         if (existing) {
-          const updated = prev.map(task => isSameTask(task, normalized) ? { ...task, ...normalized } : task);
-          try { localStorage.setItem('ttt_tasks', JSON.stringify(updated)); } catch (e) {}
+          const updated = prev.map(task => isSameTask(task, normalized) ? { ...task, ...normalized, _optimistic: false } : task);
+          persistTasksToStorage(updated);
           return updated;
         }
         const updated = dedupeTasks([normalized, ...prev]);
-        try { localStorage.setItem('ttt_tasks', JSON.stringify(updated)); } catch (e) {}
+        persistTasksToStorage(updated);
         return updated;
       });
     } else if (type === 'TASK_UPDATED' || type === 'TASK_UNASSIGNED') {
       if (!payload || !payload.id) return;
       if (deletedTaskIdsRef.current.has(String(payload.id))) return;
+      [payload.id, payload._id].filter(Boolean).forEach(value => {
+        const key = String(value);
+        const existing = recentlyUpdatedTaskMap.current.get(key);
+        recentlyUpdatedTaskMap.current.set(key, {
+          patch: { ...(existing?.patch || {}), ...payload },
+          timestamp: Date.now(),
+        });
+      });
       setTasks(prev => {
         const updated = prev.map(t => (t.id === payload.id || (payload._id && t._id === payload._id) ? { ...t, ...payload } : t));
-        try { localStorage.setItem('ttt_tasks', JSON.stringify(updated)); } catch (e) {}
+        persistTasksToStorage(updated);
         return updated;
       });
     } else if (type === 'TASK_DELETED') {
@@ -290,9 +326,12 @@ export const AppProvider = ({ children }) => {
       deletedTaskIdsRef.current.add(String(taskId));
       if (payload.id) deletedTaskIdsRef.current.add(String(payload.id));
       if (payload._id) deletedTaskIdsRef.current.add(String(payload._id));
+      [taskId, payload.id, payload._id].filter(Boolean).forEach(value => {
+        recentlyUpdatedTaskMap.current.delete(String(value));
+      });
       setTasks(prev => {
         const updated = removeTaskByIdentity(prev, { id: taskId, _id: payload._id || '' });
-        try { localStorage.setItem('ttt_tasks', JSON.stringify(updated)); } catch (e) {}
+        persistTasksToStorage(updated);
         return updated;
       });
     } else if (type === 'FEEDBACK_CREATED') {
@@ -425,12 +464,14 @@ export const AppProvider = ({ children }) => {
 
   React.useEffect(() => {
     const fetchLiveData = async (force = false) => {
-      if (isFetchingRef.current && !force) return;
+      if (!force && isFetchingRef.current) return;
       if (!force && typeof document !== 'undefined' && document.hidden) return;
       isFetchingRef.current = true;
+      const requestSeq = ++fetchSeqRef.current;
       try {
         pollCountRef.current = (pollCountRef.current || 0) + 1;
         const shouldFetchSecondary = force || (pollCountRef.current % 3 === 1);
+        const isAuthenticated = Boolean(currentRole && currentUserId);
 
         const activeUserObj = sessionUser || users.find(u => u.id === currentUserId || u.email === currentUserId);
         const activeUserId = activeUserObj?.id || activeUserObj?._id || currentUserId || '';
@@ -443,93 +484,41 @@ export const AppProvider = ({ children }) => {
         if (activeTeamId) scopeParams.set('teamId', activeTeamId);
         if (activeTeamName) scopeParams.set('teamName', activeTeamName);
         const scopeQs = scopeParams.toString() ? `?${scopeParams.toString()}` : '';
+        const request = (url, timeoutMs = 15000) => fetchWithTimeout(url, {}, timeoutMs).catch(() => null);
 
-        const [tasksRes, feedbacksRes, usersRes, healthRes, slaRes, flagsRes] = await Promise.all([
-          fetch(`/api/tasks${scopeQs}`).catch(() => null),
-          fetch(`/api/feedbacks${scopeQs}`).catch(() => null),
-          shouldFetchSecondary ? fetch(`/api/users${scopeQs}`).catch(() => null) : Promise.resolve(null),
-          (!dbConnected || shouldFetchSecondary) ? fetch('/api/health').catch(() => null) : Promise.resolve(null),
-          shouldFetchSecondary ? fetch(`/api/sla-tickets${scopeQs}`).catch(() => null) : Promise.resolve(null),
-          fetch('/api/feature-flags').catch(() => null),
-        ]);
-
-        if (flagsRes && flagsRes.ok) {
-          const flagsData = await flagsRes.json();
+        const processFlags = async () => {
+          const res = await request('/api/feature-flags');
+          if (!res?.ok) return;
+          const flagsData = await res.json();
           if (flagsData && typeof flagsData.candidate_saga_enabled === 'boolean') {
             setCandidateSagaEnabled(flagsData.candidate_saga_enabled);
             setFeatureFlagsLoaded(true);
           }
-        }
+        };
 
-        if (healthRes && healthRes.ok) {
-          const healthData = await healthRes.json();
-          if (healthData.database === 'connected') {
-            setDbConnected(true);
-          }
-        }
+        const processHealth = async () => {
+          if (dbConnected && !shouldFetchSecondary) return;
+          const res = await request('/api/health');
+          if (!res?.ok) return;
+          const healthData = await res.json();
+          if (healthData.database === 'connected') setDbConnected(true);
+        };
 
-        if (tasksRes && tasksRes.ok) {
-          const liveTasks = await tasksRes.json();
-          if (Array.isArray(liveTasks)) {
-            const normalizedTasks = dedupeTasks(liveTasks
-              .filter(t => !deletedTaskIdsRef.current.has(String(t.id)) && !deletedTaskIdsRef.current.has(String(t._id || '')))
-              .map(t => {
-                if (isExternalRecord(t)) {
-                  return {
-                    ...t,
-                    isExternal: true,
-                    taskSource: 'external',
-                    taskClassification: 'External',
-                    teamId: 'external',
-                    teamName: 'External',
-                    teamLeadId: 'u-manpatel-01',
-                    assignedSrId: 'u-manpatel-01',
-                    assignedSrName: 'Manpatel',
-                    externalCreator: t.externalCreator || 'Manpatel',
-                    externalCreatorId: t.externalCreatorId || 'u-manpatel-01',
-                    creatorName: t.creatorName || 'Manpatel',
-                    createdById: t.createdById || 'u-manpatel-01',
-                    recruiterName: t.recruiterName || 'Manpatel',
-                  };
-                }
-                return t;
-              }));
-
-            setTasks(prev => {
-              const liveIds = new Set(normalizedTasks.map(lt => String(lt.id)));
-              const recentLocalExtTasks = (prev || []).filter(pt =>
-                !liveIds.has(String(pt.id)) &&
-                !deletedTaskIdsRef.current.has(String(pt.id)) &&
-                !deletedTaskIdsRef.current.has(String(pt._id || '')) &&
-                isExternalRecord(pt)
-              );
-
-              // Smart merge: Protect recent user mutations against stale server polling responses
-              const now = Date.now();
-              const protectedTasks = normalizedTasks.map(serverTask => {
-                const recent = recentlyUpdatedTaskMap.current.get(String(serverTask.id));
-                if (recent && (now - recent.timestamp < 15000)) {
-                  return { ...serverTask, ...recent.patch };
-                }
-                return serverTask;
-              });
-
-              const merged = dedupeTasks([...recentLocalExtTasks, ...protectedTasks]);
-              try {
-                localStorage.setItem('ttt_tasks', JSON.stringify(merged));
-              } catch (e) {}
-              return merged;
-            });
-          }
-        }
-
-        if (feedbacksRes && feedbacksRes.ok) {
-          const liveFeedbacks = await feedbacksRes.json();
-          if (Array.isArray(liveFeedbacks)) {
-            const normalized = liveFeedbacks.map(f => {
-              if (isExternalRecord(f)) {
+        const processTasks = async () => {
+          if (!isAuthenticated) return;
+          const res = await request(`/api/tasks${scopeQs}`, 25000);
+          if (!res?.ok) return;
+          if (requestSeq < lastAppliedTaskSeqRef.current) return;
+          const liveTasks = await res.json();
+          if (!Array.isArray(liveTasks)) return;
+          if (requestSeq < lastAppliedTaskSeqRef.current) return;
+          lastAppliedTaskSeqRef.current = requestSeq;
+          const normalizedTasks = dedupeTasks(liveTasks
+            .filter(t => !deletedTaskIdsRef.current.has(String(t.id)) && !deletedTaskIdsRef.current.has(String(t._id || '')) && !deletingTaskIdsRef.current.has(String(t.id)) && !deletingTaskIdsRef.current.has(String(t._id || '')))
+            .map(t => {
+              if (isExternalRecord(t)) {
                 return {
-                  ...f,
+                  ...t,
                   isExternal: true,
                   taskSource: 'external',
                   taskClassification: 'External',
@@ -538,92 +527,162 @@ export const AppProvider = ({ children }) => {
                   teamLeadId: 'u-manpatel-01',
                   assignedSrId: 'u-manpatel-01',
                   assignedSrName: 'Manpatel',
-                  externalCreator: f.externalCreator || 'Manpatel',
-                  externalCreatorId: f.externalCreatorId || 'u-manpatel-01',
+                  externalCreator: t.externalCreator || 'Manpatel',
+                  externalCreatorId: t.externalCreatorId || 'u-manpatel-01',
+                  creatorName: t.creatorName || 'Manpatel',
+                  createdById: t.createdById || 'u-manpatel-01',
+                  recruiterName: t.recruiterName || 'Manpatel',
                 };
               }
-              const cName = (f.candidateName || '').toLowerCase().trim();
-              if (cName.includes('samanvi arcot') || cName.includes('mayuri kate')) {
-                return {
-                  ...f,
-                  teamId: 'team-shivam',
-                  teamName: 'Team Shivam',
-                  teamLeadId: 'u-1791911115518',
-                };
-              }
-              return f;
-            });
-            setFeedbacks(prev => {
-              const liveIds = new Set(normalized.map(lf => String(lf.id)));
-              const recentLocalExtFb = (prev || []).filter(pf =>
-                !liveIds.has(String(pf.id)) && isExternalRecord(pf)
-              );
-              const mergedFb = [...recentLocalExtFb, ...normalized];
-              try {
-                localStorage.setItem('ttt_feedbacks', JSON.stringify(mergedFb));
-              } catch (e) { }
-              return mergedFb;
-            });
-          }
-        }
+              return t;
+            }));
 
-        if (usersRes && usersRes.ok) {
-          const liveUsers = await usersRes.json();
-          if (Array.isArray(liveUsers) && liveUsers.length > 0) {
-            const filteredUsers = liveUsers.filter(u =>
-              !deletedUserIdsRef.current.has(String(u.id)) &&
-              !deletedUserIdsRef.current.has(String(u._id)) &&
-              !deletedUserIdsRef.current.has(String(u.empId)) &&
-              !deletedUserIdsRef.current.has(String(u.tttNbId))
-            );
-            setUsers(prev => {
-              const savedAvatar = typeof window !== 'undefined' ? localStorage.getItem('ttt_user_avatar') : null;
-              const nowTs = Date.now();
-              const merged = filteredUsers.map(lu => {
-                const lockKey = String(lu.id || lu._id || '');
-                const lock = recentlyUpdatedUserMap.current.get(lockKey);
-                if (lock && (nowTs - lock.timestamp < 20000)) {
-                  const lockedUser = prev.find(p => p.id === lu.id || String(p._id) === String(lu._id));
-                  if (lockedUser) return lockedUser;
-                }
-                const existing = prev.find(p => p.id === lu.id || p._id === lu._id || p.email === lu.email);
-                let avatar = lu.avatar || existing?.avatar;
-                if (!avatar && savedAvatar && (lu.id === currentUserId || lu.id === 'u-shashank-01' || lu.email === 'shashank.m@netbounceplacement.com')) {
-                  avatar = savedAvatar;
-                }
-                return { ...existing, ...lu, avatar: avatar || lu.avatar || DEFAULT_AVATAR };
+          setTasks(prev => {
+            const now = Date.now();
+            const getRecent = (task) => {
+              for (const key of [task?.id, task?._id].filter(Boolean)) {
+                const recent = recentlyUpdatedTaskMap.current.get(String(key));
+                if (recent && (now - recent.timestamp < 30000)) return recent;
+              }
+              return null;
+            };
+            const recentLocalTasks = (prev || [])
+              .filter(pt => {
+                if (normalizedTasks.some(lt => isSameTask(lt, pt))) return false;
+                if (deletedTaskIdsRef.current.has(String(pt.id)) || deletedTaskIdsRef.current.has(String(pt._id || ''))) return false;
+                if (deletingTaskIdsRef.current.has(String(pt.id)) || deletingTaskIdsRef.current.has(String(pt._id || ''))) return false;
+                return isExternalRecord(pt) || pt._optimistic || Boolean(getRecent(pt));
+              })
+              .map(pt => {
+                const recent = getRecent(pt);
+                return recent ? { ...pt, ...recent.patch } : pt;
               });
-              try {
-                localStorage.setItem('ttt_users', JSON.stringify(merged));
-              } catch (e) { }
-              return merged;
-            });
-          }
-        }
 
-        if (slaRes && slaRes.ok) {
-          const liveSla = await slaRes.json();
-          if (Array.isArray(liveSla)) {
-            // Deduplicate SLA tickets by interviewId or candidateName to prevent repeating tickets
-            const seen = new Set();
-            const uniqueSla = [];
-            liveSla.forEach(t => {
-              const key = t.interviewId || t.candidateName?.toLowerCase().trim() || t.id;
-              if (!seen.has(key)) {
-                seen.add(key);
-                uniqueSla.push(t);
-              }
+            // Protect recent mutations without allowing stale polling to erase them.
+            const protectedTasks = normalizedTasks.map(serverTask => {
+              const recent = getRecent(serverTask);
+              return recent ? { ...serverTask, ...recent.patch } : serverTask;
             });
-            setSlaTickets(uniqueSla);
+            const merged = dedupeTasks([...recentLocalTasks, ...protectedTasks]);
+            persistTasksToStorage(merged);
+            return merged;
+          });
+        };
+
+        const processFeedbacks = async () => {
+          if (!isAuthenticated) return;
+          const res = await request(`/api/feedbacks${scopeQs}`, 20000);
+          if (!res?.ok) return;
+          const liveFeedbacks = await res.json();
+          if (!Array.isArray(liveFeedbacks)) return;
+          const normalized = liveFeedbacks.map(f => {
+            if (isExternalRecord(f)) {
+              return {
+                ...f,
+                isExternal: true,
+                taskSource: 'external',
+                taskClassification: 'External',
+                teamId: 'external',
+                teamName: 'External',
+                teamLeadId: 'u-manpatel-01',
+                assignedSrId: 'u-manpatel-01',
+                assignedSrName: 'Manpatel',
+                externalCreator: f.externalCreator || 'Manpatel',
+                externalCreatorId: f.externalCreatorId || 'u-manpatel-01',
+              };
+            }
+            const cName = (f.candidateName || '').toLowerCase().trim();
+            if (cName.includes('samanvi arcot') || cName.includes('mayuri kate')) {
+              return {
+                ...f,
+                teamId: 'team-shivam',
+                teamName: 'Team Shivam',
+                teamLeadId: 'u-1791911115518',
+              };
+            }
+            return f;
+          });
+          setFeedbacks(prev => {
+            const liveIds = new Set(normalized.map(lf => String(lf.id)));
+            const recentLocalExtFb = (prev || []).filter(pf =>
+              !liveIds.has(String(pf.id)) && isExternalRecord(pf)
+            );
+            const mergedFb = [...recentLocalExtFb, ...normalized];
             try {
-              localStorage.setItem('ttt_sla_tickets', JSON.stringify(uniqueSla));
-            } catch (e) {}
-          }
-        }
+              localStorage.setItem('ttt_feedbacks', JSON.stringify(mergedFb));
+            } catch (e) { }
+            return mergedFb;
+          });
+        };
+
+        const processUsers = async () => {
+          const res = await request(`/api/users${scopeQs}`);
+          if (!res?.ok) return;
+          const liveUsers = await res.json();
+          if (!Array.isArray(liveUsers) || liveUsers.length === 0) return;
+          const filteredUsers = liveUsers.filter(u =>
+            !deletedUserIdsRef.current.has(String(u.id)) &&
+            !deletedUserIdsRef.current.has(String(u._id)) &&
+            !deletedUserIdsRef.current.has(String(u.empId)) &&
+            !deletedUserIdsRef.current.has(String(u.tttNbId))
+          );
+          setUsers(prev => {
+            const savedAvatar = typeof window !== 'undefined' ? localStorage.getItem('ttt_user_avatar') : null;
+            const nowTs = Date.now();
+            const merged = filteredUsers.map(lu => {
+              const lockKey = String(lu.id || lu._id || '');
+              const lock = recentlyUpdatedUserMap.current.get(lockKey);
+              if (lock && (nowTs - lock.timestamp < 20000)) {
+                const lockedUser = prev.find(p => p.id === lu.id || String(p._id) === String(lu._id));
+                if (lockedUser) return lockedUser;
+              }
+              const existing = prev.find(p => p.id === lu.id || p._id === lu._id || p.email === lu.email);
+              let avatar = lu.avatar || existing?.avatar;
+              if (!avatar && savedAvatar && (lu.id === currentUserId || lu.id === 'u-shashank-01' || lu.email === 'shashank.m@netbounceplacement.com')) {
+                avatar = savedAvatar;
+              }
+              return { ...existing, ...lu, avatar: avatar || lu.avatar || DEFAULT_AVATAR };
+            });
+            try {
+              localStorage.setItem('ttt_users', JSON.stringify(merged));
+            } catch (e) { }
+            return merged;
+          });
+        };
+
+        const processSla = async () => {
+          const res = await request(`/api/sla-tickets${scopeQs}`);
+          if (!res?.ok) return;
+          const liveSla = await res.json();
+          if (!Array.isArray(liveSla)) return;
+          const seen = new Set();
+          const uniqueSla = [];
+          liveSla.forEach(t => {
+            const key = t.interviewId || t.candidateName?.toLowerCase().trim() || t.id;
+            if (!seen.has(key)) {
+              seen.add(key);
+              uniqueSla.push(t);
+            }
+          });
+          setSlaTickets(uniqueSla);
+          try {
+            localStorage.setItem('ttt_sla_tickets', JSON.stringify(uniqueSla));
+          } catch (e) {}
+        };
+
+        await Promise.allSettled([
+          processTasks(),
+          processFeedbacks(),
+          processFlags(),
+          processHealth(),
+          ...(shouldFetchSecondary ? [processUsers(), processSla()] : []),
+        ]);
       } catch (err) {
         console.warn('Backend server offline, falling back to local storage/state:', err);
       } finally {
-        isFetchingRef.current = false;
+        if (requestSeq === fetchSeqRef.current) {
+          isFetchingRef.current = false;
+        }
       }
     };
 
@@ -805,6 +864,7 @@ export const AppProvider = ({ children }) => {
 
     // Clear previous session cached records so another team's tasks/feedbacks never leak across logins
     if (currentUserId && currentUserId !== (normalizedUser.email || normalizedUser.id || normalizedUser._id)) {
+      recentlyUpdatedTaskMap.current.clear();
       setTasks([]);
       setFeedbacks([]);
       setSlaTickets([]);
@@ -854,6 +914,7 @@ export const AppProvider = ({ children }) => {
     setFeedbacks([]);
     setSlaTickets([]);
     setNotifications([]);
+    recentlyUpdatedTaskMap.current.clear();
     if (typeof window !== 'undefined') {
       try {
         localStorage.removeItem('ttt_session_role');
@@ -1294,6 +1355,9 @@ export const AppProvider = ({ children }) => {
       externalCreator: isTaskExt ? (currentUser?.name || 'Manpatel') : '',
       externalCreatorId: isTaskExt ? (currentUser?.id || 'u-manpatel-01') : '',
       creatorName: isTaskExt ? (currentUser?.name || 'Manpatel') : (creator?.name || ''),
+      createdByName: isTaskExt ? (currentUser?.name || 'Manpatel') : (creator?.name || ''),
+      createdByEmail: isTaskExt ? (currentUser?.email || 'manpatel@external.com') : (creator?.email || ''),
+      creatorEmail: isTaskExt ? (currentUser?.email || 'manpatel@external.com') : (creator?.email || ''),
       createdById: isTaskExt ? (currentUser?.id || 'u-manpatel-01') : (creator?.id || ''),
       completionRemark: '',
       assigneeId: isTaskExt ? '' : (assignee?.id || task.assigneeId),
@@ -1306,9 +1370,7 @@ export const AppProvider = ({ children }) => {
     setTasks(prev => {
       if (prev.some(task => isSameTask(task, newTask))) return prev;
       const updated = [newTask, ...prev];
-      try {
-        localStorage.setItem('ttt_tasks', JSON.stringify(updated));
-      } catch (e) {}
+      persistTasksToStorage(updated);
       return updated;
     });
     syncBusRef.current?.postMessage({ type: 'TASK_CREATED', payload: newTask });
@@ -1363,14 +1425,17 @@ export const AppProvider = ({ children }) => {
     updateFeedbacksWithStorage(prev => [linkedFeedback, ...prev]);
 
     // Save in MongoDB Atlas (Mumbai)
-    fetch('/api/tasks?role=' + (isTaskExt ? 'external_user' : ''), {
+    recentlyUpdatedTaskMap.current.set(String(id), { patch: newTask, timestamp: Date.now() });
+    fetchWithTimeout('/api/tasks?role=' + (isTaskExt ? 'external_user' : ''), {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         'x-user-role': isTaskExt ? 'external_user' : (currentRole || ''),
+        'x-user-id': String(currentUser?.id || currentUser?._id || currentUser?.email || ''),
+        ...(currentUser?.email ? { 'x-user-email': currentUser.email } : {}),
       },
       body: JSON.stringify(newTask),
-    })
+    }, 20000)
       .then(async res => {
         const data = await res.json().catch(() => ({}));
         if (!res.ok) {
@@ -1382,11 +1447,14 @@ export const AppProvider = ({ children }) => {
       })
       .then((data) => {
         const savedTask = { ...newTask, ...data?.task, _optimistic: false };
+        [id, savedTask.id, savedTask._id].filter(Boolean).forEach(value => {
+          recentlyUpdatedTaskMap.current.set(String(value), { patch: savedTask, timestamp: Date.now() });
+        });
         setTasks(prev => {
           const updated = dedupeTasks(prev.map(task => (
             task.id === id || isSameTask(task, savedTask) ? { ...task, ...savedTask } : task
           )));
-          try { localStorage.setItem('ttt_tasks', JSON.stringify(updated)); } catch (e) {}
+          persistTasksToStorage(updated);
           return updated;
         });
         toast.success('Task created successfully.');
@@ -1407,9 +1475,10 @@ export const AppProvider = ({ children }) => {
       })
       .catch((err) => {
         console.warn('Network or server error while posting task:', err);
+        recentlyUpdatedTaskMap.current.delete(String(id));
         setTasks(prev => {
           const updated = prev.filter(task => !(task.id === id && task._optimistic));
-          try { localStorage.setItem('ttt_tasks', JSON.stringify(updated)); } catch (e) {}
+          persistTasksToStorage(updated);
           return updated;
         });
         toast.error(`Task creation failed: ${err.message}`);
@@ -1460,34 +1529,53 @@ export const AppProvider = ({ children }) => {
         }
         return updated;
       });
-      try {
-        localStorage.setItem('ttt_tasks', JSON.stringify(updatedList));
-      } catch (e) {}
+      persistTasksToStorage(updatedList);
       return updatedList;
     });
     syncBusRef.current?.postMessage({ type: 'TASK_UPDATED', payload: { id: resolvedId, ...patch } });
 
     // Persist to MongoDB Atlas via PUT endpoint
-    fetch(`/api/tasks/${resolvedId}`, {
+    fetchWithTimeout(`/api/tasks/${resolvedId}`, {
       method: 'PUT',
       headers: {
         'Content-Type': 'application/json',
         'x-user-role': currentRole || '',
+        'x-user-id': String(currentUser?.id || currentUser?._id || currentUser?.email || ''),
+        ...(currentUser?.email ? { 'x-user-email': currentUser.email } : {}),
       },
       body: JSON.stringify(patch),
-    })
-      .then(res => res.ok ? res.json() : null)
+    }, 20000)
+      .then(async res => {
+        const data = await res.json().catch(() => null);
+        if (!res.ok) throw new Error(data?.error || 'Task could not be updated.');
+        return data;
+      })
       .then(serverUpdated => {
         if (serverUpdated && (serverUpdated.id || serverUpdated._id)) {
+          [resolvedId, serverUpdated.id, serverUpdated._id].filter(Boolean).forEach(value => {
+            const key = String(value);
+            const existing = recentlyUpdatedTaskMap.current.get(key);
+            recentlyUpdatedTaskMap.current.set(key, {
+              patch: { ...(existing?.patch || {}), ...serverUpdated },
+              timestamp: Date.now(),
+            });
+          });
           // Reconcile with authoritative server response
           setTasks(prev => {
             const updated = prev.map(t => (t.id === serverUpdated.id || (serverUpdated._id && t._id === serverUpdated._id)) ? { ...t, ...serverUpdated } : t);
-            try { localStorage.setItem('ttt_tasks', JSON.stringify(updated)); } catch (e) {}
+            persistTasksToStorage(updated);
             return updated;
           });
         }
       })
-      .catch(() => {});
+      .catch((err) => {
+        console.warn('Failed to sync task update to server:', err);
+        const key = String(resolvedId);
+        const existing = recentlyUpdatedTaskMap.current.get(key);
+        if (existing) {
+          recentlyUpdatedTaskMap.current.set(key, { ...existing, timestamp: Date.now() });
+        }
+      });
 
     // Sync date and key attributes to linked feedback in state
     if (patch.date || patch.interviewDateTime || patch.candidateName || patch.companyName || patch.position) {
@@ -1507,7 +1595,7 @@ export const AppProvider = ({ children }) => {
     }
 
     toast.success(note || 'Task updated.');
-  }, [currentUser, updateFeedbacksWithStorage]);
+  }, [currentUser, currentRole, updateFeedbacksWithStorage]);
 
   const assignMarketingSr = useCallback((taskId, srUser) => {
     if (!srUser) return;
@@ -1589,11 +1677,18 @@ export const AppProvider = ({ children }) => {
     const id = String(task?.id || (task ? '' : taskOrId) || '');
     const mongoId = String(task?._id || '');
     const targetId = mongoId || id;
-    if (!targetId || deletingTaskIdsRef.current.has(targetId)) return;
-    deletingTaskIdsRef.current.add(targetId);
+    if (!targetId || [id, mongoId, targetId].some(value => value && deletingTaskIdsRef.current.has(String(value)))) return;
+    [id, mongoId, targetId].filter(Boolean).forEach(value => deletingTaskIdsRef.current.add(String(value)));
 
     try {
-      const res = await fetch(`/api/tasks/${encodeURIComponent(targetId)}`, { method: 'DELETE' });
+      const res = await fetchWithTimeout(`/api/tasks/${encodeURIComponent(targetId)}`, {
+        method: 'DELETE',
+        headers: {
+          'x-user-role': currentRole || '',
+          'x-user-id': String(currentUser?.id || currentUser?._id || currentUser?.email || ''),
+          ...(currentUser?.email ? { 'x-user-email': currentUser.email } : {}),
+        },
+      }, 20000);
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data?.error || 'Task could not be deleted.');
 
@@ -1601,10 +1696,11 @@ export const AppProvider = ({ children }) => {
       const deletedMongoId = String(data?._id || mongoId || '');
       [id, deletedId, targetId, deletedMongoId].filter(Boolean).forEach(value => {
         deletedTaskIdsRef.current.add(String(value));
+        recentlyUpdatedTaskMap.current.delete(String(value));
       });
       setTasks(prev => {
         const updated = removeTaskByIdentity(prev, { id: deletedId || id, _id: deletedMongoId });
-        try { localStorage.setItem('ttt_tasks', JSON.stringify(updated)); } catch (e) {}
+        persistTasksToStorage(updated);
         return updated;
       });
       syncBusRef.current?.postMessage({
@@ -1616,9 +1712,9 @@ export const AppProvider = ({ children }) => {
       console.warn('Failed to delete task on server:', err);
       toast.error(`Task deletion failed: ${err.message}`);
     } finally {
-      deletingTaskIdsRef.current.delete(targetId);
+      [id, mongoId, targetId].filter(Boolean).forEach(value => deletingTaskIdsRef.current.delete(String(value)));
     }
-  }, []);
+  }, [currentUser, currentRole]);
 
   const unassignTask = useCallback((id) => {
     const unassignPatch = {
@@ -1628,14 +1724,16 @@ export const AppProvider = ({ children }) => {
       techPersonId: '',
     };
     updateTask(id, unassignPatch, `TE unassigned by ${currentUser?.name || 'TM'}. Task ready for reassignment.`);
-    fetch(`/api/tasks/${id}/unassign`, {
+    fetchWithTimeout(`/api/tasks/${id}/unassign`, {
       method: 'PUT',
       headers: { 
         'Content-Type': 'application/json',
         'x-user-role': currentRole || '',
+        'x-user-id': String(currentUser?.id || currentUser?._id || currentUser?.email || ''),
+        ...(currentUser?.email ? { 'x-user-email': currentUser.email } : {}),
       },
       body: JSON.stringify({ by: currentUser?.name || 'TM', currentRole: currentRole || '' }),
-    }).catch(err => console.warn('Failed to unassign task on server:', err));
+    }, 20000).catch(err => console.warn('Failed to unassign task on server:', err));
     toast.success(`Task ${id} has been unassigned.`);
   }, [currentUser, currentRole, updateTask]);
 
@@ -1853,7 +1951,7 @@ export const AppProvider = ({ children }) => {
 
     setTasks(prev => {
       const updated = prev.map(t => (t.id === resolvedId || t._id === resolvedId) ? { ...t, interviewOutcome: outcome, outcomeAuditTrail: auditTrail } : t);
-      try { localStorage.setItem('ttt_tasks', JSON.stringify(updated)); } catch (e) {}
+      persistTasksToStorage(updated);
       return updated;
     });
     setInterviews(prev => prev.map(iv => (iv.id === resolvedId || iv._id === resolvedId) ? { ...iv, interviewOutcome: outcome, outcomeAuditTrail: auditTrail } : iv));

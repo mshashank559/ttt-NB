@@ -13,6 +13,7 @@ import NbAiPanel from './NbAiPanel';
 import MirageAuthModal from './MirageAuthModal';
 import { useApp } from '../context/AppContext';
 import { ROLES, permissionsByRole, sortTasksByInterviewPriority, formatDisplayTaskTitle, formatInterviewText, roleIsMarketing, resolveMarketingTeamId } from '../data/mockData';
+import { normalizeSearchText, scoreTaskSearchMatch } from '../lib/taskUtils';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from './ui/tooltip';
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel,
@@ -326,8 +327,9 @@ const CommandPalette = () => {
   const { cmdOpen, setCmdOpen, tasks, visibleInterviews, users, currentRole, currentUser, candidateSagaEnabled } = useApp();
   const mirageActive = !candidateSagaEnabled;
   const navigate = useNavigate();
+  const [searchQuery, setSearchQuery] = useState('');
   const myTeamId = resolveMarketingTeamId(currentUser);
-  const scopedPeople = (users || []).filter(u => {
+  const scopedPeople = useMemo(() => (users || []).filter(u => {
     if (roleIsMarketing(currentRole)) {
       if (u.role === 'marketing_tl' || u.role === 'marketing_sr') {
         return !myTeamId || resolveMarketingTeamId(u) === myTeamId;
@@ -335,7 +337,11 @@ const CommandPalette = () => {
       return false;
     }
     return currentRole !== 'external_user';
-  });
+  }), [users, currentRole, myTeamId]);
+
+  useEffect(() => {
+    if (!cmdOpen) setSearchQuery('');
+  }, [cmdOpen]);
 
   useEffect(() => {
     const handler = (e) => {
@@ -350,46 +356,132 @@ const CommandPalette = () => {
 
   const go = (to) => { setCmdOpen(false); navigate(to); };
 
+  const normalizedQuery = normalizeSearchText(searchQuery);
+
+  const filteredModules = useMemo(() => {
+    const allowed = (permissionsByRole[currentRole] || []).filter(
+      mod => candidateSagaEnabled || (mod !== 'feedback' && mod !== 'analytics')
+    );
+    if (!normalizedQuery) return allowed;
+    return allowed.filter(mod => {
+      const label = mirageActive && mod === 'interviews' ? 'mock interviews' : mod;
+      return normalizeSearchText(`go to ${label} ${mod}`).includes(normalizedQuery);
+    });
+  }, [currentRole, candidateSagaEnabled, mirageActive, normalizedQuery]);
+
+  const filteredTasks = useMemo(() => {
+    const list = Array.isArray(tasks) ? tasks : [];
+    if (!normalizedQuery) return list.slice(0, 25);
+    return list
+      .map(t => ({
+        task: t,
+        score: scoreTaskSearchMatch(t, normalizedQuery, {
+          mirageActive,
+          displayTitle: formatDisplayTaskTitle(t, mirageActive),
+          displayStatus: formatInterviewText(t.status || '', mirageActive),
+        }),
+      }))
+      .filter(item => item.score >= 0)
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 50)
+      .map(item => item.task);
+  }, [tasks, normalizedQuery, mirageActive]);
+
+  const filteredInterviews = useMemo(() => {
+    const list = Array.isArray(visibleInterviews) ? visibleInterviews : [];
+    if (!normalizedQuery) return list.slice(0, 6);
+    return list
+      .filter(i => {
+        const text = normalizeSearchText(
+          `${i.id || ''} ${i.candidateName || ''} ${i.position || ''} ${mirageActive ? '' : (i.companyName || '')} ${formatInterviewText(i.status || '', mirageActive)}`
+        );
+        return normalizedQuery.split(' ').every(tok => text.includes(tok));
+      })
+      .slice(0, 12);
+  }, [visibleInterviews, normalizedQuery, mirageActive]);
+
+  const filteredPeople = useMemo(() => {
+    if (currentRole === 'external_user') return [];
+    if (!normalizedQuery) return scopedPeople.slice(0, 6);
+    return scopedPeople
+      .filter(u => {
+        const text = normalizeSearchText(`${u.name || ''} ${u.dept || ''} ${u.email || ''} ${u.empId || ''} ${u.tttNbId || ''}`);
+        return normalizedQuery.split(' ').every(tok => text.includes(tok));
+      })
+      .slice(0, 12);
+  }, [scopedPeople, currentRole, normalizedQuery]);
+
+  const hasAnyResults =
+    filteredModules.length > 0 ||
+    filteredTasks.length > 0 ||
+    filteredInterviews.length > 0 ||
+    filteredPeople.length > 0;
+
   return (
-    <CommandDialog open={cmdOpen} onOpenChange={setCmdOpen}>
-      <CommandInput placeholder={mirageActive ? "Search tasks, mock interviews, people, actions..." : "Search tasks, interviews, people, actions..."} data-testid="command-input" />
+    <CommandDialog open={cmdOpen} onOpenChange={setCmdOpen} shouldFilter={false}>
+      <CommandInput
+        value={searchQuery}
+        onValueChange={setSearchQuery}
+        placeholder={mirageActive ? "Search tasks, mock interviews, people, actions..." : "Search tasks, interviews, people, actions..."}
+        data-testid="command-input"
+      />
       <CommandList>
-        <CommandEmpty>No results found.</CommandEmpty>
-        <CommandGroup heading="Navigate">
-          {permissionsByRole[currentRole]?.filter(mod => candidateSagaEnabled || (mod !== 'feedback' && mod !== 'analytics')).map(mod => (
-            <CommandItem key={mod} onSelect={() => go(`/${mod}`)}>
-              Go to {mirageActive && mod === 'interviews' ? 'mock interviews' : mod}
-            </CommandItem>
-          ))}
-        </CommandGroup>
-        <CommandGroup heading="Tasks">
-          {(tasks || []).slice(0, 150).map(t => (
-            <CommandItem
-              key={t.id}
-              value={`${t.id} ${formatDisplayTaskTitle(t, mirageActive)} ${t.candidateName || ''} ${mirageActive ? '' : (t.companyName || '')} ${formatInterviewText(t.status || '', mirageActive)} ${t.techPerson || ''} ${t.interviewRound || t.interview_round || ''}`}
-              onSelect={() => go('/tasks')}
-            >
-              <span className="mono text-xs text-blue-500 dark:text-blue-300 mr-2 font-bold">{t.id}</span>
-              <span className="font-medium">{mirageActive ? (t.candidateName || formatDisplayTaskTitle(t, true)) : (t.candidateName || t.title)}</span>
-              {t.status && (
-                <span className={`ml-2 text-[10px] px-1.5 py-0.5 rounded font-bold ${t.status === 'Done' ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300' : 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300'}`}>
-                  {formatInterviewText(t.status, mirageActive)}
+        {!hasAnyResults && (
+          <div className="py-6 text-center text-sm text-slate-500 dark:text-slate-400">
+            No results found.
+          </div>
+        )}
+        {filteredModules.length > 0 && (
+          <CommandGroup heading="Navigate">
+            {filteredModules.map(mod => (
+              <CommandItem key={mod} value={`nav-${mod}`} onSelect={() => go(`/${mod}`)}>
+                Go to {mirageActive && mod === 'interviews' ? 'mock interviews' : mod}
+              </CommandItem>
+            ))}
+          </CommandGroup>
+        )}
+        {filteredTasks.length > 0 && (
+          <CommandGroup heading={`Tasks${normalizedQuery ? ` (${filteredTasks.length} matches)` : ''}`}>
+            {filteredTasks.map(t => (
+              <CommandItem
+                key={t.id}
+                value={String(t.id)}
+                onSelect={() => go(`/tasks?taskId=${encodeURIComponent(t.id)}`)}
+              >
+                <span className="mono text-xs text-blue-500 dark:text-blue-300 mr-2 font-bold">{t.id}</span>
+                <span className="font-medium truncate">
+                  {mirageActive ? (t.candidateName || formatDisplayTaskTitle(t, true)) : (t.candidateName || t.title)}
                 </span>
-              )}
-            </CommandItem>
-          ))}
-        </CommandGroup>
-        <CommandGroup heading={mirageActive ? "Mock Interviews" : "Interviews"}>
-          {visibleInterviews.slice(0, 6).map(i => (
-            <CommandItem key={i.id} onSelect={() => go('/interviews')}>
-              <span className="mono text-xs text-blue-300 mr-2">{i.id}</span>{i.position} • {formatInterviewText(i.status, mirageActive)}
-            </CommandItem>
-          ))}
-        </CommandGroup>
-        {currentRole !== 'external_user' && scopedPeople.length > 0 && (
+                {t.position && (
+                  <span className="ml-2 text-xs text-slate-500 dark:text-slate-400 truncate hidden sm:inline">
+                    • {t.position}
+                  </span>
+                )}
+                {t.status && (
+                  <span className={`ml-auto text-[10px] px-1.5 py-0.5 rounded font-bold shrink-0 ${t.status === 'Done' ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300' : 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300'}`}>
+                    {formatInterviewText(t.status, mirageActive)}
+                  </span>
+                )}
+              </CommandItem>
+            ))}
+          </CommandGroup>
+        )}
+        {filteredInterviews.length > 0 && (
+          <CommandGroup heading={mirageActive ? "Mock Interviews" : "Interviews"}>
+            {filteredInterviews.map(i => (
+              <CommandItem key={i.id} value={`iv-${i.id}`} onSelect={() => go('/interviews')}>
+                <span className="mono text-xs text-blue-300 mr-2">{i.id}</span>
+                <span>{i.candidateName ? `${i.candidateName} — ` : ''}{i.position} • {formatInterviewText(i.status, mirageActive)}</span>
+              </CommandItem>
+            ))}
+          </CommandGroup>
+        )}
+        {filteredPeople.length > 0 && (
           <CommandGroup heading="People">
-            {scopedPeople.slice(0, 6).map(u => (
-              <CommandItem key={u.id} onSelect={() => go('/team')}>{u.name} — {u.dept}</CommandItem>
+            {filteredPeople.map(u => (
+              <CommandItem key={u.id} value={`user-${u.id}`} onSelect={() => go('/team')}>
+                {u.name} — {u.dept}
+              </CommandItem>
             ))}
           </CommandGroup>
         )}

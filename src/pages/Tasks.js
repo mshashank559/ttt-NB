@@ -6,6 +6,7 @@ import { toast } from 'sonner';
 import { useApp } from '../context/AppContext';
 import { PageHeader, StatusBadge, TaskTypeBadge, SectionCard, EmptyState, Pagination } from '../components/common';
 import { TASK_TYPES, TASK_STATUSES, MARKETING_TEAMS, getTseCodeName, getTsmCodeName, roleIsMarketing, getInterviewTimingMeta, sortTasksByInterviewPriority, getTaskScheduleMeta, getSmartTseRecommendations, INTERVIEW_OUTCOMES, TSE_IDS, getTseId, getTseRealName, checkTseAvailability, parseDurationMinutes, isExternalRecord, isExcludedFromTseAssign, formatDisplayTaskType, formatDisplayTaskTitle, formatInterviewText, resolveMarketingTeamId, resolveMarketingTeamName, doesRecordBelongToTeam, isTeCodeOnlyViewUser, getTseCodeOnlyLabel } from '../data/mockData';
+import { matchesTaskSearch } from '../lib/taskUtils';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '../components/ui/dialog';
 import { Input } from '../components/ui/input';
 import { Textarea } from '../components/ui/textarea';
@@ -14,6 +15,21 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle } from '../components/ui/s
 
 const roleCanCreate = (r) => r === 'tsm' || r === 'management' || r === 'marketing_tl' || r === 'marketing_sr' || r === 'recruiter' || r === 'external_user';
 const roleCanEditAny = (r) => r === 'tsm' || r === 'management';
+
+const fetchTaskDetails = async (task, currentRole, currentUser) => {
+  if (!task || task._optimistic) return task;
+  const targetId = task?.id || task?._id;
+  if (!targetId) return task;
+  const headers = {
+    'x-user-role': currentRole || '',
+    'x-user-id': String(currentUser?.id || currentUser?._id || currentUser?.email || ''),
+  };
+  if (currentUser?.email) headers['x-user-email'] = currentUser.email;
+  const response = await fetch(`/api/tasks/${encodeURIComponent(targetId)}`, { headers });
+  if (!response.ok) throw new Error(`Task details could not be loaded (${response.status}).`);
+  const data = await response.json();
+  return { ...task, ...(data?.task || data) };
+};
 
 export const INTERVIEW_ROUNDS = [
   { value: 'technical_session_1', label: 'Technical Session 1' },
@@ -340,6 +356,7 @@ const CreateTaskModal = ({ open, onOpenChange }) => {
   const todayStr = new Date().toISOString().slice(0, 10);
 
   const isMarketingUser = roleIsMarketing(currentRole) || currentRole === 'marketing_tl' || currentRole === 'marketing_sr';
+  const isMarketingSrUser = currentRole === 'marketing_sr' || currentRole === 'recruiter';
   const isExternalUser = currentRole === 'external_user' || (currentUser?.name || '').toLowerCase() === 'manpatel';
 
   const userTeamId = resolveMarketingTeamId(currentUser);
@@ -553,17 +570,17 @@ const CreateTaskModal = ({ open, onOpenChange }) => {
         teamId: isExternalUser ? 'external' : initialTeam.id,
         teamName: isExternalUser ? 'External' : initialTeam.name,
         teamLeadId: isExternalUser ? (currentUser?.id || 'u-manpatel-01') : initialTeam.leadId,
-        assignedSrId: isExternalUser ? (currentUser?.id || 'u-manpatel-01') : '',
-        assignedSrName: isExternalUser ? (currentUser?.name || 'Manpatel') : '',
-        assignedSrEmail: isExternalUser ? (currentUser?.email || 'manpatel@external.com') : '',
-        recruiterName: isExternalUser ? (currentUser?.name || 'Manpatel') : '',
+        assignedSrId: isExternalUser ? (currentUser?.id || 'u-manpatel-01') : (isMarketingSrUser ? (currentUser?.id || '') : ''),
+        assignedSrName: isExternalUser ? (currentUser?.name || 'Manpatel') : (isMarketingSrUser ? (currentUser?.name || '') : ''),
+        assignedSrEmail: isExternalUser ? (currentUser?.email || 'manpatel@external.com') : (isMarketingSrUser ? (currentUser?.email || '') : ''),
+        recruiterName: isExternalUser ? (currentUser?.name || 'Manpatel') : (isMarketingSrUser ? (currentUser?.name || '') : ''),
         remark: '',
         description: '',
         notes: '',
       });
     }
     prevOpenRef.current = open;
-  }, [open, isMarketingUser, isExternalUser, initialTeam, currentUser, todayStr, tseUsers]);
+  }, [open, isMarketingUser, isMarketingSrUser, isExternalUser, initialTeam, currentUser, todayStr, tseUsers]);
 
   // Multi-format File Upload Handler (Feature 2)
   const handleFileUpload = async (e) => {
@@ -718,10 +735,10 @@ const CreateTaskModal = ({ open, onOpenChange }) => {
       teamId: isExternalUser ? 'external' : initialTeam.id,
       teamName: isExternalUser ? 'External' : initialTeam.name,
       teamLeadId: isExternalUser ? (currentUser?.id || 'u-manpatel-01') : initialTeam.leadId,
-      assignedSrId: isExternalUser ? (currentUser?.id || 'u-manpatel-01') : '',
-      assignedSrName: isExternalUser ? (currentUser?.name || 'Manpatel') : '',
-      assignedSrEmail: isExternalUser ? (currentUser?.email || 'manpatel@external.com') : '',
-      recruiterName: isExternalUser ? (currentUser?.name || 'Manpatel') : '',
+      assignedSrId: isExternalUser ? (currentUser?.id || 'u-manpatel-01') : (isMarketingSrUser ? (currentUser?.id || '') : ''),
+      assignedSrName: isExternalUser ? (currentUser?.name || 'Manpatel') : (isMarketingSrUser ? (currentUser?.name || '') : ''),
+      assignedSrEmail: isExternalUser ? (currentUser?.email || 'manpatel@external.com') : (isMarketingSrUser ? (currentUser?.email || '') : ''),
+      recruiterName: isExternalUser ? (currentUser?.name || 'Manpatel') : (isMarketingSrUser ? (currentUser?.name || '') : ''),
       remark: '',
       description: '',
       notes: '',
@@ -802,6 +819,9 @@ const CreateTaskModal = ({ open, onOpenChange }) => {
       assignedSrEmail: isExternalUser ? (currentUser?.email || 'manpatel@external.com') : (form.assignedSrEmail || ''),
       recruiterName: isExternalUser ? (currentUser?.name || 'Manpatel') : (form.assignedSrName || ''),
       createdById: currentUser?.id || (isExternalUser ? 'u-manpatel-01' : ''),
+      createdByName: currentUser?.name || (isExternalUser ? 'Manpatel' : ''),
+      createdByEmail: currentUser?.email || (isExternalUser ? 'manpatel@external.com' : ''),
+      creatorEmail: currentUser?.email || (isExternalUser ? 'manpatel@external.com' : ''),
       creatorName: currentUser?.name || (isExternalUser ? 'Manpatel' : ''),
       isExternal: isExternalUser,
       taskSource: isExternalUser ? 'external' : 'internal',
@@ -3438,6 +3458,16 @@ export default function Tasks() {
   const [selectedTaskForDelete, setSelectedTaskForDelete] = useState(null);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
 
+  const openTaskWithDetails = async (task, openTask) => {
+    try {
+      const detailedTask = await fetchTaskDetails(task, currentRole, currentUser);
+      openTask(detailedTask);
+    } catch (err) {
+      console.warn('Falling back to list task details:', err);
+      openTask(task);
+    }
+  };
+
   const canManageTasks = currentRole === 'tsm' || currentRole === 'management' || currentRole === 'upper_management';
   const canEditTask = ['tsm', 'marketing_tl', 'marketing_sr', 'management', 'upper_management', 'external_user'].includes(currentRole);
   const canDeleteTask = (t) => {
@@ -3514,11 +3544,50 @@ export default function Tasks() {
   };
 
   useEffect(() => {
-    if (location.search.includes('create=1')) {
+    const sp = new URLSearchParams(location.search);
+    if (sp.get('create') === '1') {
       setCreateOpen(true);
       navigate('/tasks', { replace: true });
+      return;
     }
-  }, [location, navigate]);
+    const targetTaskId = sp.get('taskId');
+    if (targetTaskId) {
+      const match = (tasks || []).find(
+        (t) => String(t.id) === targetTaskId || String(t._id || '') === targetTaskId
+      );
+      if (match) {
+        openTaskWithDetails(match, setActiveTask);
+        navigate('/tasks', { replace: true });
+      }
+    }
+  }, [location.search, navigate, tasks]);
+
+  const defaultWorkflowFilter = currentRole === 'external_user' ? 'external' : 'all';
+  const hasActiveFilters = Boolean(
+    filters.q.trim() ||
+    filters.status !== 'all' ||
+    filters.taskType !== 'all' ||
+    filters.round !== 'all' ||
+    filters.assignee !== 'all' ||
+    filters.sr !== 'all' ||
+    filters.team !== 'all' ||
+    filters.workflow !== defaultWorkflowFilter ||
+    filters.date
+  );
+
+  const resetFilters = () => setFilters({
+    status: 'all',
+    taskType: 'all',
+    round: 'all',
+    assignee: 'all',
+    sr: 'all',
+    team: 'all',
+    workflow: defaultWorkflowFilter,
+    q: '',
+    date: '',
+    dateFrom: '',
+    dateTo: '',
+  });
 
   const filtered = useMemo(() => {
     let base = tasks;
@@ -3561,24 +3630,14 @@ export default function Tasks() {
       const matchRound = filters.round === 'all' || (t.interviewRound === filters.round || t.interview_round === filters.round);
       const matchAssignee = filters.assignee === 'all' || t.assigneeId === filters.assignee;
       const matchSr = !isMarketingTl || filters.sr === 'all' || t.assignedSrId === filters.sr;
-      const query = filters.q.toLowerCase().trim();
-      const matchQ = !query ||
-        (t.candidateName && t.candidateName.toLowerCase().includes(query)) ||
-        (!mirageActive && t.companyName && t.companyName.toLowerCase().includes(query)) ||
-        (formatDisplayTaskTitle(t, mirageActive).toLowerCase().includes(query)) ||
-        (t.position && t.position.toLowerCase().includes(query)) ||
-        (t.techPerson && t.techPerson.toLowerCase().includes(query)) ||
-        (t.codeName && t.codeName.toLowerCase().includes(query)) ||
-        (!mirageActive && t.remark && t.remark.toLowerCase().includes(query)) ||
-        (!mirageActive && t.completionRemark && t.completionRemark.toLowerCase().includes(query)) ||
-        (t.status && formatInterviewText(t.status, mirageActive).toLowerCase().includes(query)) ||
-        (t.assignedSrName && t.assignedSrName.toLowerCase().includes(query)) ||
-        (t.recruiterName && t.recruiterName.toLowerCase().includes(query)) ||
-        (t.taskType && formatDisplayTaskType(t.taskType, mirageActive).toLowerCase().includes(query)) ||
-        (t.interviewRound && t.interviewRound.toLowerCase().includes(query)) ||
-        (t.interview_round && t.interview_round.toLowerCase().includes(query)) ||
-        (formatInterviewRound(t.interviewRound || t.interview_round).toLowerCase().includes(query)) ||
-        (t.id && t.id.toLowerCase().includes(query));
+      const matchQ = matchesTaskSearch(t, filters.q, {
+        mirageActive,
+        displayTitle: formatDisplayTaskTitle(t, mirageActive),
+        displayType: formatDisplayTaskType(t.taskType, mirageActive),
+        displayStatus: formatInterviewText(t.status, mirageActive),
+        formattedRound: formatInterviewRound(t.interviewRound || t.interview_round),
+        formattedDate: formatTaskDate(t),
+      });
       const taskDate = (t.date || t.dueDate || (t.interviewDateTime ? t.interviewDateTime.slice(0, 10) : '') || '').slice(0, 10);
       const matchDate = !filters.date || (taskDate && taskDate === filters.date);
       const matchTeam = isTaskMatchingTeam(t);
@@ -3586,7 +3645,7 @@ export default function Tasks() {
 
       return matchStatus && matchType && matchRound && matchAssignee && matchSr && matchQ && matchDate && matchTeam && matchWorkflow;
     });
-  }, [tasks, filters, currentRole, currentUser, isMarketingTl, users]);
+  }, [tasks, filters, currentRole, currentUser, isMarketingTl, users, mirageActive]);
 
   // Milestone 2: Automated Priority Sorting (Urgent & Elevated at the top)
   const sortedTasks = useMemo(() => {
@@ -3659,6 +3718,18 @@ export default function Tasks() {
                 <span>Clear Date</span>
               </button>
             )}
+            {hasActiveFilters && (
+              <button
+                type="button"
+                data-testid="reset-all-filters-btn"
+                onClick={resetFilters}
+                className="flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg border border-slate-300 transition-colors cursor-pointer"
+                title="Reset all filters and search"
+              >
+                <X size={12} />
+                <span>Reset Filters</span>
+              </button>
+            )}
           </div>
         }
       >
@@ -3669,9 +3740,19 @@ export default function Tasks() {
               data-testid="task-filter-search"
               value={filters.q}
               onChange={e => setFilters({ ...filters, q: e.target.value })}
-              placeholder={mirageActive ? "Search candidate, position, tech person..." : "Search candidate, company, position, tech person, comment..."}
-              className="pl-9 bg-white border-slate-300 text-slate-900 placeholder:text-slate-400"
+              placeholder={mirageActive ? "Search candidate, ID, position, tech person..." : "Search candidate, ID, company, position, tech person, note..."}
+              className="pl-9 pr-8 bg-white border-slate-300 text-slate-900 placeholder:text-slate-400"
             />
+            {filters.q && (
+              <button
+                type="button"
+                onClick={() => setFilters(prev => ({ ...prev, q: '' }))}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 p-0.5 rounded"
+                title="Clear search"
+              >
+                <X size={13} />
+              </button>
+            )}
           </div>
 
           {/* Marketing TL / Team Filter for Upper Management, Management, TM, and other roles */}
@@ -3777,7 +3858,19 @@ export default function Tasks() {
       {/* Task Queue Table */}
       <SectionCard title="Task queue">
         {sortedTasks.length === 0 ? (
-          <EmptyState title="No tasks match" description="Try clearing a filter or create a new task." />
+          <EmptyState
+            title="No tasks match"
+            description={hasActiveFilters ? "Some filters or search terms may be hiding tasks." : "Try clearing a filter or create a new task."}
+            action={hasActiveFilters ? (
+              <button
+                type="button"
+                onClick={resetFilters}
+                className="px-3.5 py-1.5 rounded-lg bg-blue-600 text-white text-xs font-semibold hover:bg-blue-700 transition-colors cursor-pointer"
+              >
+                Reset All Filters
+              </button>
+            ) : null}
+          />
         ) : (
           <div className="overflow-x-auto -mx-5 md:-mx-6">
             <table className="w-full text-sm">
@@ -3853,7 +3946,7 @@ export default function Tasks() {
                       animate={{ opacity: 1 }}
                       key={t.id}
                       data-testid={`task-row-${t.id}`}
-                      onClick={() => setActiveTask(t)}
+                      onClick={() => openTaskWithDetails(t, setActiveTask)}
                       className={`border-b transition-colors cursor-pointer ${
                         timing?.isUrgent
                           ? 'bg-rose-50/70 border-rose-200 hover:bg-rose-100/70'
@@ -4000,10 +4093,10 @@ export default function Tasks() {
                           <button
                             type="button"
                             data-testid={`task-attachments-btn-${t.id}`}
-                            onClick={() => {
-                              setSelectedTaskForAttachments(t);
+                            onClick={() => openTaskWithDetails(t, (detailedTask) => {
+                              setSelectedTaskForAttachments(detailedTask);
                               setAttachmentViewerOpen(true);
-                            }}
+                            })}
                             className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold bg-blue-50 text-blue-700 border border-blue-200 hover:bg-blue-100 hover:border-blue-300 transition-colors shadow-2xs cursor-pointer"
                             title="Click to view/download attachments"
                           >
@@ -4146,7 +4239,7 @@ export default function Tasks() {
                                 type="button"
                                 title="Edit task details"
                                 data-testid={`btn-edit-task-${t.id}`}
-                                onClick={() => setEditingTask(t)}
+                                onClick={() => openTaskWithDetails(t, setEditingTask)}
                                 className="p-1.5 rounded-lg text-blue-600 hover:text-blue-700 hover:bg-blue-50 transition-colors cursor-pointer border border-blue-200/80 shadow-2xs"
                               >
                                 <Pencil size={14} />
