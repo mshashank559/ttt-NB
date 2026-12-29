@@ -448,7 +448,9 @@ const CommandPalette = () => {
                 value={String(t.id)}
                 onSelect={() => go(`/tasks?taskId=${encodeURIComponent(t.id)}`)}
               >
-                <span className="mono text-xs text-blue-500 dark:text-blue-300 mr-2 font-bold">{t.id}</span>
+                <span className="mono text-xs text-blue-500 dark:text-blue-300 mr-2 font-bold">
+                  {t._optimistic && String(t.id || '').startsWith('TMP-') ? 'Assigning...' : t.id}
+                </span>
                 <span className="font-medium truncate">
                   {mirageActive ? (t.candidateName || formatDisplayTaskTitle(t, true)) : (t.candidateName || t.title)}
                 </span>

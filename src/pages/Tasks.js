@@ -4052,7 +4052,9 @@ export default function Tasks() {
                           )}
                         </div>
                         <div className="flex items-center gap-2 mt-0.5">
-                          <span className="mono text-[10px] text-blue-600 font-medium">{t.id || t._id}</span>
+                          <span className="mono text-[10px] text-blue-600 font-medium">
+                            {t._optimistic && String(t.id || '').startsWith('TMP-') ? 'Assigning ID...' : (t.id || t._id)}
+                          </span>
                           {(t.creatorName || t.externalCreator) && (
                             <span className="text-[10px] text-slate-400">
                               by {t.creatorName || t.externalCreator}

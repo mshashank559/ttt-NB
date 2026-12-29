@@ -28,7 +28,7 @@ import {
   resolveMarketingTeamName,
 } from '../data/mockData';
 import { DEFAULT_AVATAR } from '../data/avatars';
-import { createTaskClientId, dedupeTasks, isSameTask, removeTaskByIdentity, compactTasksForStorage } from '../lib/taskUtils';
+import { createTaskTempId, dedupeTasks, isSameTask, isValidSequentialTaskId, removeTaskByIdentity, compactTasksForStorage } from '../lib/taskUtils';
 
 const fetchWithTimeout = async (url, options = {}, timeoutMs = 25000) => {
   const controller = new AbortController();
@@ -284,6 +284,9 @@ export const AppProvider = ({ children }) => {
         recruiterName: payload.recruiterName || 'Manpatel',
       } : payload;
 
+      if (normalized._tempId) {
+        recentlyUpdatedTaskMap.current.delete(String(normalized._tempId));
+      }
       [normalized.id, normalized._id].filter(Boolean).forEach(value => {
         const key = String(value);
         const existing = recentlyUpdatedTaskMap.current.get(key);
@@ -296,7 +299,7 @@ export const AppProvider = ({ children }) => {
       setTasks(prev => {
         const existing = prev.find(task => isSameTask(task, normalized));
         if (existing) {
-          const updated = prev.map(task => isSameTask(task, normalized) ? { ...task, ...normalized, _optimistic: false } : task);
+          const updated = dedupeTasks(prev.map(task => isSameTask(task, normalized) ? { ...task, ...normalized, _optimistic: false } : task));
           persistTasksToStorage(updated);
           return updated;
         }
@@ -304,6 +307,27 @@ export const AppProvider = ({ children }) => {
         persistTasksToStorage(updated);
         return updated;
       });
+
+      if (normalized._tempId) {
+        const oldFbId = `fb-task-${normalized._tempId}`;
+        const realFbId = `fb-task-${normalized.id}`;
+        setFeedbacks(prev => prev.map(f => (
+          (f.id === oldFbId || f.taskId === normalized._tempId)
+            ? { ...f, id: realFbId, taskId: normalized.id }
+            : f
+        )));
+        setNotifications(prev => prev.map(n => (
+          n.taskId === normalized._tempId
+            ? {
+                ...n,
+                taskId: normalized.id,
+                message: String(n.message || '')
+                  .replace(normalized._tempId, normalized.id)
+                  .replace('Pending ID:', `${normalized.id}:`),
+              }
+            : n
+        )));
+      }
     } else if (type === 'TASK_UPDATED' || type === 'TASK_UNASSIGNED') {
       if (!payload || !payload.id) return;
       if (deletedTaskIdsRef.current.has(String(payload.id))) return;
@@ -1287,8 +1311,10 @@ export const AppProvider = ({ children }) => {
   }, []);
 
   const addTask = useCallback((task) => {
-    const id = task.id || createTaskClientId();
-    const candidateId = task.candidateId || `CND-${id.replace(/^TSK-/, '')}`;
+    const providedSeqId = task.id && isValidSequentialTaskId(task.id) ? String(task.id) : '';
+    const tempId = createTaskTempId();
+    const id = providedSeqId || tempId;
+    const candidateId = task.candidateId || (providedSeqId ? `CND-${providedSeqId.replace(/^TSK-/i, '')}` : `CND-${tempId}`);
     const assignee = getUserById(task.assigneeId);
     const creator = currentUser;
     const candidateName = task.candidateName || 'Candidate';
@@ -1320,6 +1346,7 @@ export const AppProvider = ({ children }) => {
     const newTask = {
       ...task,
       id,
+      _tempId: tempId,
       _optimistic: true,
       candidateId,
       date,
@@ -1424,8 +1451,17 @@ export const AppProvider = ({ children }) => {
     };
     updateFeedbacksWithStorage(prev => [linkedFeedback, ...prev]);
 
-    // Save in MongoDB Atlas (Mumbai)
+    // Save in MongoDB Atlas (Mumbai) — let backend assign authoritative sequential TSK-XXXX ID
     recentlyUpdatedTaskMap.current.set(String(id), { patch: newTask, timestamp: Date.now() });
+    const postPayload = { ...newTask, _tempId: tempId };
+    if (!providedSeqId) {
+      delete postPayload.id;
+      if (String(postPayload.candidateId || '').startsWith('CND-TMP-')) {
+        delete postPayload.candidateId;
+      }
+    }
+    delete postPayload._optimistic;
+
     fetchWithTimeout('/api/tasks?role=' + (isTaskExt ? 'external_user' : ''), {
       method: 'POST',
       headers: {
@@ -1434,7 +1470,7 @@ export const AppProvider = ({ children }) => {
         'x-user-id': String(currentUser?.id || currentUser?._id || currentUser?.email || ''),
         ...(currentUser?.email ? { 'x-user-email': currentUser.email } : {}),
       },
-      body: JSON.stringify(newTask),
+      body: JSON.stringify(postPayload),
     }, 20000)
       .then(async res => {
         const data = await res.json().catch(() => ({}));
@@ -1447,17 +1483,40 @@ export const AppProvider = ({ children }) => {
       })
       .then((data) => {
         const savedTask = { ...newTask, ...data?.task, _optimistic: false };
-        [id, savedTask.id, savedTask._id].filter(Boolean).forEach(value => {
+        recentlyUpdatedTaskMap.current.delete(String(id));
+        recentlyUpdatedTaskMap.current.delete(String(tempId));
+        [savedTask.id, savedTask._id].filter(Boolean).forEach(value => {
           recentlyUpdatedTaskMap.current.set(String(value), { patch: savedTask, timestamp: Date.now() });
         });
         setTasks(prev => {
           const updated = dedupeTasks(prev.map(task => (
-            task.id === id || isSameTask(task, savedTask) ? { ...task, ...savedTask } : task
+            task.id === id || task._tempId === tempId || isSameTask(task, savedTask)
+              ? { ...task, ...savedTask, _optimistic: false }
+              : task
           )));
           persistTasksToStorage(updated);
           return updated;
         });
-        toast.success('Task created successfully.');
+        const resolvedTaskId = savedTask.id || id;
+        const resolvedFbId = `fb-task-${resolvedTaskId}`;
+        const tempFbId = `fb-task-${id}`;
+        updateFeedbacksWithStorage(prev => prev.map(f => (
+          (f.id === tempFbId || f.taskId === id || f.taskId === tempId)
+            ? { ...f, id: resolvedFbId, taskId: resolvedTaskId }
+            : f
+        )));
+        setNotifications(prev => prev.map(n => (
+          (n.taskId === id || n.taskId === tempId)
+            ? {
+                ...n,
+                taskId: resolvedTaskId,
+                message: String(n.message || '')
+                  .replace(id, resolvedTaskId)
+                  .replace('Pending ID:', `${resolvedTaskId}:`),
+              }
+            : n
+        )));
+        toast.success(`Task ${resolvedTaskId} created successfully.`);
         const sp = new URLSearchParams();
         if (currentRole) sp.set('role', currentRole);
         if (currentUser?.id) sp.set('userId', String(currentUser.id));
@@ -1476,11 +1535,13 @@ export const AppProvider = ({ children }) => {
       .catch((err) => {
         console.warn('Network or server error while posting task:', err);
         recentlyUpdatedTaskMap.current.delete(String(id));
+        recentlyUpdatedTaskMap.current.delete(String(tempId));
         setTasks(prev => {
-          const updated = prev.filter(task => !(task.id === id && task._optimistic));
+          const updated = prev.filter(task => !((task.id === id || task._tempId === tempId) && task._optimistic));
           persistTasksToStorage(updated);
           return updated;
         });
+        updateFeedbacksWithStorage(prev => prev.filter(f => f.id !== `fb-task-${id}` && f.taskId !== tempId));
         toast.error(`Task creation failed: ${err.message}`);
       });
 
@@ -1488,7 +1549,7 @@ export const AppProvider = ({ children }) => {
       id: `n-${Date.now()}`,
       type: 'task',
       title: 'New task created',
-      message: `${id}: ${candidateName} (${taskType}) ${assignee?.name ? `assigned to ${assignee.name}` : 'created as unassigned'}`,
+      message: `${providedSeqId || 'Pending ID'}: ${candidateName} (${taskType}) ${assignee?.name ? `assigned to ${assignee.name}` : 'created as unassigned'}`,
       time: 'just now',
       read: false,
       taskId: id,

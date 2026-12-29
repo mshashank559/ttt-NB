@@ -1,6 +1,6 @@
 import express from 'express';
 import { createNetBounceOriginGuard } from './lib/netbounce-origin-guard.js';
-import { compactTaskForList, getTaskIdentityQuery } from './src/lib/taskUtils.js';
+import { compactTaskForList, formatSequentialTaskId, getMaxSequentialTaskNumber, getTaskIdentityQuery } from './src/lib/taskUtils.js';
 import mongoose from 'mongoose';
 import cors from 'cors';
 import dotenv from 'dotenv';
@@ -353,6 +353,7 @@ const connectMongo = () => {
       Task.init().catch(err => console.warn('⚠️ Task index initialization warning:', err.message));
       Feedback.init().catch(err => console.warn('⚠️ Feedback index initialization warning:', err.message));
       User.init().catch(err => console.warn('⚠️ User index initialization warning:', err.message));
+      ensureTaskSequenceInitialized().catch(err => console.warn('⚠️ Task sequence initialization warning:', err.message));
       seedDatabaseIfEmpty();
     })
     .catch((err) => {
@@ -543,6 +544,54 @@ const Task = mongoose.model('Task', TaskSchema);
 const Feedback = mongoose.model('Feedback', FeedbackSchema);
 const User = mongoose.model('User', UserSchema);
 const SlaTicket = mongoose.model('SlaTicket', SlaTicketSchema);
+
+const CounterSchema = new mongoose.Schema({
+  _id: { type: String, required: true },
+  seq: { type: Number, required: true, default: 1000 },
+}, { timestamps: true });
+
+const Counter = mongoose.model('Counter', CounterSchema);
+
+let _taskSeqInitialized = false;
+let _taskSeqInitPromise = null;
+
+async function ensureTaskSequenceInitialized(forceRefresh = false) {
+  if (_taskSeqInitialized && !forceRefresh) return;
+  if (_taskSeqInitPromise && !forceRefresh) return _taskSeqInitPromise;
+  _taskSeqInitPromise = (async () => {
+    const taskIds = await Task.find({}, { id: 1 }).lean();
+    const maxExistingSeq = getMaxSequentialTaskNumber(taskIds, 1000);
+    await Counter.findOneAndUpdate(
+      { _id: 'task_seq' },
+      { $max: { seq: maxExistingSeq } },
+      { upsert: true, returnDocument: 'after' }
+    );
+    _taskSeqInitialized = true;
+  })().finally(() => {
+    _taskSeqInitPromise = null;
+  });
+  return _taskSeqInitPromise;
+}
+
+async function getNextSequentialTaskId() {
+  await ensureTaskSequenceInitialized();
+  for (let attempt = 0; attempt < 25; attempt += 1) {
+    const counterDoc = await Counter.findOneAndUpdate(
+      { _id: 'task_seq' },
+      { $inc: { seq: 1 } },
+      { upsert: true, returnDocument: 'after' }
+    ).lean();
+    const candidateId = formatSequentialTaskId(counterDoc.seq);
+    const [existingTask, existingFeedback] = await Promise.all([
+      Task.exists({ id: candidateId }),
+      Feedback.exists({ $or: [{ taskId: candidateId }, { id: `fb-task-${candidateId}` }] }),
+    ]);
+    if (!existingTask && !existingFeedback) {
+      return candidateId;
+    }
+  }
+  throw new Error('Unable to allocate unique sequential Task ID.');
+}
 
 // Global Persistent Feature Flag & Mirage Security Schemas
 const SystemConfigSchema = new mongoose.Schema({
@@ -1370,48 +1419,30 @@ app.post('/api/tasks', async (req, res) => {
     if (!taskData.createdByEmail && taskData.creatorEmail) taskData.createdByEmail = taskData.creatorEmail;
     if (!taskData.creatorEmail && taskData.createdByEmail) taskData.creatorEmail = taskData.createdByEmail;
 
-    // Helper to calculate next available ID
-    const getNextTaskId = async () => {
-      const allTasks = await Task.find({}, { id: 1 }).lean();
-      let maxNum = 1000;
-      allTasks.forEach(t => {
-        if (t && t.id) {
-          const match = String(t.id).match(/^TSK-(\d+)$/i);
-          if (match) {
-            const num = parseInt(match[1], 10);
-            if (num > maxNum) maxNum = num;
-          }
-        }
-      });
-      return `TSK-${maxNum + 1}`;
-    };
+    const clientTempId = String(
+      taskData._tempId || (String(taskData.id || '').startsWith('TMP-') ? taskData.id : '') || ''
+    ).trim();
+    delete taskData._tempId;
+    delete taskData._optimistic;
 
-    // Honor a collision-proof client ID; never silently rename an existing task.
-    const hasClientTaskId = Boolean(taskData.id && taskData.id !== 'undefined');
-    if (!hasClientTaskId) {
-      taskData.id = await getNextTaskId();
-    } else {
-      taskData.id = String(taskData.id);
-      const existingTask = await Task.findOne({ id: taskData.id }).lean();
-      if (existingTask) {
-        return res.status(409).json({ error: `Task ID ${taskData.id} already exists.`, code: 'TASK_ID_CONFLICT' });
+    // Always allocate the next atomic sequential Task ID on the server (ignoring legacy long/temp client IDs)
+    let task = null;
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      taskData.id = await getNextSequentialTaskId();
+      const isAutoCandidateId =
+        !taskData.candidateId ||
+        /^CND-(?:TMP-|\d{7,})/i.test(String(taskData.candidateId).trim());
+      if (isAutoCandidateId) {
+        taskData.candidateId = `CND-${taskData.id.replace(/^TSK-/i, '')}`;
       }
-    }
-
-    let task;
-    try {
-      task = new Task(taskData);
-      await task.save();
-    } catch (saveErr) {
-      if (saveErr.code === 11000) {
-        if (hasClientTaskId) {
-          return res.status(409).json({ error: `Task ID ${taskData.id} already exists.`, code: 'TASK_ID_CONFLICT' });
-        }
-        // Only server-generated IDs may be retried after a concurrent insert.
-        taskData.id = await getNextTaskId();
+      try {
         task = new Task(taskData);
         await task.save();
-      } else {
+        break;
+      } catch (saveErr) {
+        if (saveErr.code === 11000 && attempt < 4) {
+          continue;
+        }
         throw saveErr;
       }
     }
@@ -1488,9 +1519,14 @@ app.post('/api/tasks', async (req, res) => {
     }
 
     const cleanCreatedTask = task.toObject ? task.toObject() : task;
+    const realtimePayload = clientTempId ? { ...cleanCreatedTask, _tempId: clientTempId } : cleanCreatedTask;
     upsertTaskInSnapshotCache(cleanCreatedTask);
-    broadcastRealtime('TASK_CREATED', cleanCreatedTask);
-    res.status(201).json({ task: cleanCreatedTask, linkedFeedbackId: feedbackId });
+    broadcastRealtime('TASK_CREATED', realtimePayload);
+    res.status(201).json({
+      task: realtimePayload,
+      linkedFeedbackId: feedbackId,
+      ...(clientTempId ? { clientTempId } : {}),
+    });
   } catch (err) {
     console.error('Error creating task:', err);
     res.status(500).json({ error: err.message });

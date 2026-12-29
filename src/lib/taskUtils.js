@@ -1,3 +1,37 @@
+export const SEQUENTIAL_TASK_ID_REGEX = /^TSK-(\d{1,6})$/i;
+
+export const parseSequentialTaskNumber = (value) => {
+  const match = SEQUENTIAL_TASK_ID_REGEX.exec(String(value || '').trim());
+  if (!match) return null;
+  const parsed = Number.parseInt(match[1], 10);
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
+};
+
+export const isValidSequentialTaskId = (value) => parseSequentialTaskNumber(value) !== null;
+
+export const formatSequentialTaskId = (seqNum) => `TSK-${seqNum}`;
+
+export const getMaxSequentialTaskNumber = (records, minBaseline = 1000) => {
+  let maxSeq = minBaseline;
+  (Array.isArray(records) ? records : []).forEach((rec) => {
+    if (!rec) return;
+    const candidates = typeof rec === 'string'
+      ? [rec]
+      : [
+          rec.id,
+          rec.taskId,
+          typeof rec.id === 'string' && rec.id.startsWith('fb-task-') ? rec.id.slice('fb-task-'.length) : '',
+        ];
+    candidates.forEach((raw) => {
+      const seq = parseSequentialTaskNumber(raw);
+      if (seq !== null && seq > maxSeq) {
+        maxSeq = seq;
+      }
+    });
+  });
+  return maxSeq;
+};
+
 export const getTaskId = (task) => String(task?.id || '');
 
 export const getTaskMongoId = (task) => String(task?._id || '');
@@ -7,9 +41,14 @@ export const isSameTask = (left, right) => {
   const rightId = getTaskId(right);
   const leftMongoId = getTaskMongoId(left);
   const rightMongoId = getTaskMongoId(right);
+  const leftTempId = String(left?._tempId || '');
+  const rightTempId = String(right?._tempId || '');
   return Boolean(
     (leftMongoId && rightMongoId && leftMongoId === rightMongoId) ||
-    (leftId && rightId && leftId === rightId)
+    (leftId && rightId && leftId === rightId) ||
+    (leftTempId && rightTempId && leftTempId === rightTempId) ||
+    (leftTempId && rightId && leftTempId === rightId) ||
+    (rightTempId && leftId && rightTempId === leftId)
   );
 };
 
@@ -55,6 +94,13 @@ export const createTaskClientId = () => {
   const random = globalThis.crypto?.randomUUID?.()
     || `${timestamp}-${Math.random().toString(36).slice(2)}`;
   return `TSK-${timestamp}-${random.replace(/[^a-zA-Z0-9]/g, '').slice(0, 16)}`;
+};
+
+export const createTaskTempId = () => {
+  const timestamp = Date.now();
+  const random = globalThis.crypto?.randomUUID?.()
+    || `${timestamp}-${Math.random().toString(36).slice(2)}`;
+  return `TMP-${timestamp}-${random.replace(/[^a-zA-Z0-9]/g, '').slice(0, 12)}`;
 };
 
 export const compactTaskForList = (task) => {
