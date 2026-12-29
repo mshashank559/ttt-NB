@@ -349,6 +349,8 @@ const CreateTaskModal = ({ open, onOpenChange }) => {
   const [attachments, setAttachments] = useState([]);
   const [isUploading, setIsUploading] = useState(false);
   const [allowTseOverride, setAllowTseOverride] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const submittingRef = useRef(false);
   const prevOpenRef = useRef(false);
 
   const [form, setForm] = useState({
@@ -360,7 +362,7 @@ const CreateTaskModal = ({ open, onOpenChange }) => {
     endTime: '10:30',
     endPeriod: 'AM',
     timing: '10:00 AM - 10:30 AM EST',
-    assigneeId: (isMarketingUser || isExternalUser) ? '' : (tseUsers[0]?.id || ''),
+    assigneeId: '',
     duration: '30 mins',
     taskType: 'Interview',
     interviewDateTime: `${todayStr}T10:00`,
@@ -528,6 +530,8 @@ const CreateTaskModal = ({ open, onOpenChange }) => {
     if (open && !prevOpenRef.current) {
       setAttachments([]);
       setAllowTseOverride(false);
+      submittingRef.current = false;
+      setIsSubmitting(false);
       setForm({
         date: todayStr,
         fromDate: todayStr,
@@ -537,7 +541,7 @@ const CreateTaskModal = ({ open, onOpenChange }) => {
         endTime: '10:30',
         endPeriod: 'AM',
         timing: '10:00 AM - 10:30 AM EST',
-        assigneeId: (isMarketingUser || isExternalUser) ? '' : (tseUsers[0]?.id || ''),
+        assigneeId: '',
         duration: '30 mins',
         taskType: 'Interview',
         interviewRound: '',
@@ -691,6 +695,8 @@ const CreateTaskModal = ({ open, onOpenChange }) => {
   const resetForm = () => {
     setAttachments([]);
     setAllowTseOverride(false);
+    submittingRef.current = false;
+    setIsSubmitting(false);
     setForm({
       date: todayStr,
       fromDate: todayStr,
@@ -700,7 +706,7 @@ const CreateTaskModal = ({ open, onOpenChange }) => {
       endTime: '10:30',
       endPeriod: 'AM',
       timing: '10:00 AM - 10:30 AM EST',
-      assigneeId: (isMarketingUser || isExternalUser) ? '' : (tseUsers[0]?.id || ''),
+      assigneeId: '',
       duration: '30 mins',
       taskType: 'Interview',
       interviewRound: '',
@@ -723,6 +729,7 @@ const CreateTaskModal = ({ open, onOpenChange }) => {
   };
 
   const submit = () => {
+    if (submittingRef.current) return;
     if (!form.candidateName.trim()) {
       toast.error('Please enter the candidate name');
       return;
@@ -771,6 +778,8 @@ const CreateTaskModal = ({ open, onOpenChange }) => {
     const taskDate = form.taskType === 'Interview' ? form.date : (form.fromDate || form.date);
     const taskDueDate = form.taskType === 'Interview' ? form.date : (form.toDate || form.date);
 
+    submittingRef.current = true;
+    setIsSubmitting(true);
     addTask({
       ...form,
       interviewRound: form.taskType === 'Interview' ? form.interviewRound : null,
@@ -806,7 +815,6 @@ const CreateTaskModal = ({ open, onOpenChange }) => {
       interviewDateTime,
       attachments: attachments || [],
     });
-    toast.success('Task created successfully!');
     onOpenChange(false);
     resetForm();
   };
@@ -1416,7 +1424,8 @@ const CreateTaskModal = ({ open, onOpenChange }) => {
           <button
             data-testid="task-form-submit"
             onClick={submit}
-            className="btn-primary h-9 px-5 rounded-lg text-sm font-medium cursor-pointer"
+            disabled={isSubmitting}
+            className="btn-primary h-9 px-5 rounded-lg text-sm font-medium cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
           >
             Create Task
           </button>
@@ -3217,7 +3226,7 @@ const TaskDrawer = ({ task, onClose }) => {
                 type="button"
                 data-testid="drawer-confirm-delete-task-btn"
                 onClick={() => {
-                  deleteTask && deleteTask(task.id);
+                  deleteTask && deleteTask(task);
                   setDeleteConfirmOpen(false);
                   onClose();
                 }}
@@ -3388,7 +3397,7 @@ const DeleteTaskModal = ({ task, open, onOpenChange, onConfirm }) => {
             type="button"
             data-testid="confirm-delete-task-btn"
             onClick={() => {
-              onConfirm(task.id);
+              onConfirm(task);
               onOpenChange(false);
             }}
             className="px-4 py-1.5 rounded-lg bg-rose-600 text-white text-xs font-bold hover:bg-rose-700 shadow-sm transition-colors cursor-pointer"
@@ -4200,7 +4209,7 @@ export default function Tasks() {
         task={selectedTaskForDelete}
         open={deleteDialogOpen}
         onOpenChange={setDeleteDialogOpen}
-        onConfirm={(id) => deleteTask(id)}
+        onConfirm={(task) => deleteTask(task)}
       />
     </div>
   );

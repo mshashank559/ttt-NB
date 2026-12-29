@@ -28,6 +28,7 @@ import {
   resolveMarketingTeamName,
 } from '../data/mockData';
 import { DEFAULT_AVATAR } from '../data/avatars';
+import { createTaskClientId, dedupeTasks, isSameTask, removeTaskByIdentity } from '../lib/taskUtils';
 
 const AppCtx = createContext(null);
 
@@ -204,6 +205,7 @@ export const AppProvider = ({ children }) => {
     return null;
   });
   const deletedTaskIdsRef = useRef(new Set());
+  const deletingTaskIdsRef = useRef(new Set());
   const deletedUserIdsRef = useRef(new Set(['u-1795645061682']));
   const isFetchingRef = useRef(false);
   const pollCountRef = useRef(0);
@@ -264,10 +266,13 @@ export const AppProvider = ({ children }) => {
       } : payload;
 
       setTasks(prev => {
-        if (prev.some(t => t.id === normalized.id || (normalized._id && t._id === normalized._id))) {
-          return prev.map(t => (t.id === normalized.id || (normalized._id && t._id === normalized._id) ? { ...t, ...normalized } : t));
+        const existing = prev.find(task => isSameTask(task, normalized));
+        if (existing) {
+          const updated = prev.map(task => isSameTask(task, normalized) ? { ...task, ...normalized } : task);
+          try { localStorage.setItem('ttt_tasks', JSON.stringify(updated)); } catch (e) {}
+          return updated;
         }
-        const updated = [normalized, ...prev];
+        const updated = dedupeTasks([normalized, ...prev]);
         try { localStorage.setItem('ttt_tasks', JSON.stringify(updated)); } catch (e) {}
         return updated;
       });
@@ -280,11 +285,13 @@ export const AppProvider = ({ children }) => {
         return updated;
       });
     } else if (type === 'TASK_DELETED') {
-      if (!payload || !payload.id) return;
-      deletedTaskIdsRef.current.add(String(payload.id));
+      if (!payload || (!payload.id && !payload._id && !payload.taskId)) return;
+      const taskId = payload.taskId || payload.id;
+      deletedTaskIdsRef.current.add(String(taskId));
+      if (payload.id) deletedTaskIdsRef.current.add(String(payload.id));
       if (payload._id) deletedTaskIdsRef.current.add(String(payload._id));
       setTasks(prev => {
-        const updated = prev.filter(t => t.id !== payload.id && String(t._id || '') !== String(payload.id));
+        const updated = removeTaskByIdentity(prev, { id: taskId, _id: payload._id || '' });
         try { localStorage.setItem('ttt_tasks', JSON.stringify(updated)); } catch (e) {}
         return updated;
       });
@@ -464,34 +471,37 @@ export const AppProvider = ({ children }) => {
         if (tasksRes && tasksRes.ok) {
           const liveTasks = await tasksRes.json();
           if (Array.isArray(liveTasks)) {
-            const normalizedTasks = liveTasks
-              .filter(t => !deletedTaskIdsRef.current.has(String(t.id)))
+            const normalizedTasks = dedupeTasks(liveTasks
+              .filter(t => !deletedTaskIdsRef.current.has(String(t.id)) && !deletedTaskIdsRef.current.has(String(t._id || '')))
               .map(t => {
-              if (isExternalRecord(t)) {
-                return {
-                  ...t,
-                  isExternal: true,
-                  taskSource: 'external',
-                  taskClassification: 'External',
-                  teamId: 'external',
-                  teamName: 'External',
-                  teamLeadId: 'u-manpatel-01',
-                  assignedSrId: 'u-manpatel-01',
-                  assignedSrName: 'Manpatel',
-                  externalCreator: t.externalCreator || 'Manpatel',
-                  externalCreatorId: t.externalCreatorId || 'u-manpatel-01',
-                  creatorName: t.creatorName || 'Manpatel',
-                  createdById: t.createdById || 'u-manpatel-01',
-                  recruiterName: t.recruiterName || 'Manpatel',
-                };
-              }
-              return t;
-            });
+                if (isExternalRecord(t)) {
+                  return {
+                    ...t,
+                    isExternal: true,
+                    taskSource: 'external',
+                    taskClassification: 'External',
+                    teamId: 'external',
+                    teamName: 'External',
+                    teamLeadId: 'u-manpatel-01',
+                    assignedSrId: 'u-manpatel-01',
+                    assignedSrName: 'Manpatel',
+                    externalCreator: t.externalCreator || 'Manpatel',
+                    externalCreatorId: t.externalCreatorId || 'u-manpatel-01',
+                    creatorName: t.creatorName || 'Manpatel',
+                    createdById: t.createdById || 'u-manpatel-01',
+                    recruiterName: t.recruiterName || 'Manpatel',
+                  };
+                }
+                return t;
+              }));
 
             setTasks(prev => {
               const liveIds = new Set(normalizedTasks.map(lt => String(lt.id)));
               const recentLocalExtTasks = (prev || []).filter(pt =>
-                !liveIds.has(String(pt.id)) && isExternalRecord(pt)
+                !liveIds.has(String(pt.id)) &&
+                !deletedTaskIdsRef.current.has(String(pt.id)) &&
+                !deletedTaskIdsRef.current.has(String(pt._id || '')) &&
+                isExternalRecord(pt)
               );
 
               // Smart merge: Protect recent user mutations against stale server polling responses
@@ -504,7 +514,7 @@ export const AppProvider = ({ children }) => {
                 return serverTask;
               });
 
-              const merged = [...recentLocalExtTasks, ...protectedTasks];
+              const merged = dedupeTasks([...recentLocalExtTasks, ...protectedTasks]);
               try {
                 localStorage.setItem('ttt_tasks', JSON.stringify(merged));
               } catch (e) {}
@@ -1216,33 +1226,8 @@ export const AppProvider = ({ children }) => {
   }, []);
 
   const addTask = useCallback((task) => {
-    let maxNum = 1000;
-    try {
-      const savedTasks = JSON.parse(localStorage.getItem('ttt_tasks') || '[]');
-      const allKnown = [...(savedTasks || []), ...(tasks || [])];
-      allKnown.forEach(t => {
-        if (t && t.id) {
-          const m = String(t.id).match(/^TSK-(\d+)$/i);
-          if (m) {
-            const num = parseInt(m[1], 10);
-            if (num > maxNum) maxNum = num;
-          }
-        }
-      });
-    } catch (e) {
-      (tasks || []).forEach(t => {
-        if (t && t.id) {
-          const m = String(t.id).match(/^TSK-(\d+)$/i);
-          if (m) {
-            const num = parseInt(m[1], 10);
-            if (num > maxNum) maxNum = num;
-          }
-        }
-      });
-    }
-
-    const id = task.id || `TSK-${maxNum + 1}`;
-    const candidateId = task.candidateId || `CND-${maxNum + 1000}`;
+    const id = task.id || createTaskClientId();
+    const candidateId = task.candidateId || `CND-${id.replace(/^TSK-/, '')}`;
     const assignee = getUserById(task.assigneeId);
     const creator = currentUser;
     const candidateName = task.candidateName || 'Candidate';
@@ -1268,12 +1253,13 @@ export const AppProvider = ({ children }) => {
       ? { id: 'external', name: 'External', leadId: 'u-manpatel-01', leadName: 'Manpatel' }
       : (MARKETING_TEAMS.find(t => t.id === task.teamId || t.name === task.teamName)
           || MARKETING_TEAMS.find(t => t.id === inferredTeamId)
-          || (inferredTeamId ? { id: inferredTeamId, name: resolveMarketingTeamName(inferredTeamId, currentUser) || inferredTeamId, leadId: currentUser?.id || '' } : MARKETING_TEAMS[0]));
+          || (inferredTeamId ? { id: inferredTeamId, name: resolveMarketingTeamName(inferredTeamId, currentUser) || inferredTeamId, leadId: currentUser?.id || '' } : { id: task.teamId || '', name: task.teamName || '', leadId: task.teamLeadId || '', leadName: task.teamLeadName || '' }));
     const codeName = assignee?.codeName || getTseCodeName(assignee?.name);
 
     const newTask = {
       ...task,
       id,
+      _optimistic: true,
       candidateId,
       date,
       dueDate: date,
@@ -1312,12 +1298,13 @@ export const AppProvider = ({ children }) => {
       completionRemark: '',
       assigneeId: isTaskExt ? '' : (assignee?.id || task.assigneeId),
       timeline: [
-        { at: date, event: isTaskExt ? 'Submitted for TM Technical Assignment' : `Assigned to ${assignee?.name || 'Unassigned'} for ${taskType}`, by: creator?.name || (isTaskExt ? 'Manpatel' : 'TM') },
+        { at: date, event: isTaskExt ? 'Submitted for TM Technical Assignment' : (assignee?.name ? `Assigned to ${assignee.name} for ${taskType}` : `Created as unassigned for ${taskType}`), by: creator?.name || (isTaskExt ? 'Manpatel' : 'TM') },
       ],
       attachments: Array.isArray(task.attachments) ? task.attachments : [],
     };
 
     setTasks(prev => {
+      if (prev.some(task => isSameTask(task, newTask))) return prev;
       const updated = [newTask, ...prev];
       try {
         localStorage.setItem('ttt_tasks', JSON.stringify(updated));
@@ -1384,22 +1371,25 @@ export const AppProvider = ({ children }) => {
       },
       body: JSON.stringify(newTask),
     })
-      .then(res => {
+      .then(async res => {
+        const data = await res.json().catch(() => ({}));
         if (!res.ok) {
-          return res.json().then(errData => {
-            console.warn('POST /api/tasks returned non-200:', errData);
-          });
+          const error = new Error(data?.error || 'Task could not be created.');
+          error.code = data?.code;
+          throw error;
         }
-        return res.json();
+        return data;
       })
       .then((data) => {
-        if (data?.task?.id && data.task.id !== id) {
-          setTasks(prev => {
-            const updated = prev.map(t => t.id === id ? { ...t, ...data.task, id: data.task.id, isExternal: isTaskExt } : t);
-            try { localStorage.setItem('ttt_tasks', JSON.stringify(updated)); } catch (e) {}
-            return updated;
-          });
-        }
+        const savedTask = { ...newTask, ...data?.task, _optimistic: false };
+        setTasks(prev => {
+          const updated = dedupeTasks(prev.map(task => (
+            task.id === id || isSameTask(task, savedTask) ? { ...task, ...savedTask } : task
+          )));
+          try { localStorage.setItem('ttt_tasks', JSON.stringify(updated)); } catch (e) {}
+          return updated;
+        });
+        toast.success('Task created successfully.');
         const sp = new URLSearchParams();
         if (currentRole) sp.set('role', currentRole);
         if (currentUser?.id) sp.set('userId', String(currentUser.id));
@@ -1417,13 +1407,19 @@ export const AppProvider = ({ children }) => {
       })
       .catch((err) => {
         console.warn('Network or server error while posting task:', err);
+        setTasks(prev => {
+          const updated = prev.filter(task => !(task.id === id && task._optimistic));
+          try { localStorage.setItem('ttt_tasks', JSON.stringify(updated)); } catch (e) {}
+          return updated;
+        });
+        toast.error(`Task creation failed: ${err.message}`);
       });
 
     setNotifications(prev => [{
       id: `n-${Date.now()}`,
       type: 'task',
-      title: 'New task assigned',
-      message: `${id}: ${candidateName} (${taskType}) assigned to ${assignee?.name || 'TE'}`,
+      title: 'New task created',
+      message: `${id}: ${candidateName} (${taskType}) ${assignee?.name ? `assigned to ${assignee.name}` : 'created as unassigned'}`,
       time: 'just now',
       read: false,
       taskId: id,
@@ -1435,9 +1431,8 @@ export const AppProvider = ({ children }) => {
       assigneeId: newTask.assigneeId,
       isExternal: newTask.isExternal,
     }, ...prev]);
-    toast.success('Task created successfully.');
     return newTask;
-  }, [tasks.length, currentUser, currentRole, users, updateFeedbacksWithStorage]);
+  }, [currentUser, currentRole, users, updateFeedbacksWithStorage]);
 
   const updateTask = useCallback((id, patch, note) => {
     const resolvedId = (id && id !== 'undefined') ? id : (patch?.id || patch?._id || '');
@@ -1589,21 +1584,40 @@ export const AppProvider = ({ children }) => {
     updateTask(id, patch, note);
   }, [currentUser, updateTask]);
 
-  const deleteTask = useCallback((id) => {
-    if (!id) return;
-    deletedTaskIdsRef.current.add(String(id));
-    setTasks(prev => {
-      const updated = prev.filter(t => String(t.id) !== String(id) && String(t._id || '') !== String(id));
-      try {
-        localStorage.setItem('ttt_tasks', JSON.stringify(updated));
-      } catch (e) {}
-      return updated;
-    });
-    syncBusRef.current?.postMessage({ type: 'TASK_DELETED', payload: { id } });
-    fetch(`/api/tasks/${id}`, {
-      method: 'DELETE',
-    }).catch(err => console.warn('Failed to delete task on server:', err));
-    toast.success(`Task ${id} deleted successfully. Linked feedback preserved.`);
+  const deleteTask = useCallback(async (taskOrId) => {
+    const task = typeof taskOrId === 'object' && taskOrId !== null ? taskOrId : null;
+    const id = String(task?.id || (task ? '' : taskOrId) || '');
+    const mongoId = String(task?._id || '');
+    const targetId = mongoId || id;
+    if (!targetId || deletingTaskIdsRef.current.has(targetId)) return;
+    deletingTaskIdsRef.current.add(targetId);
+
+    try {
+      const res = await fetch(`/api/tasks/${encodeURIComponent(targetId)}`, { method: 'DELETE' });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data?.error || 'Task could not be deleted.');
+
+      const deletedId = String(data?.id || id);
+      const deletedMongoId = String(data?._id || mongoId || '');
+      [id, deletedId, targetId, deletedMongoId].filter(Boolean).forEach(value => {
+        deletedTaskIdsRef.current.add(String(value));
+      });
+      setTasks(prev => {
+        const updated = removeTaskByIdentity(prev, { id: deletedId || id, _id: deletedMongoId });
+        try { localStorage.setItem('ttt_tasks', JSON.stringify(updated)); } catch (e) {}
+        return updated;
+      });
+      syncBusRef.current?.postMessage({
+        type: 'TASK_DELETED',
+        payload: { id: deletedId || id, taskId: id, _id: deletedMongoId },
+      });
+      toast.success(`Task ${id} deleted successfully. Linked feedback preserved.`);
+    } catch (err) {
+      console.warn('Failed to delete task on server:', err);
+      toast.error(`Task deletion failed: ${err.message}`);
+    } finally {
+      deletingTaskIdsRef.current.delete(targetId);
+    }
   }, []);
 
   const unassignTask = useCallback((id) => {

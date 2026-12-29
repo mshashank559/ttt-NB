@@ -1,5 +1,6 @@
 import express from 'express';
 import { createNetBounceOriginGuard } from './lib/netbounce-origin-guard.js';
+import { getTaskIdentityQuery } from './src/lib/taskUtils.js';
 import mongoose from 'mongoose';
 import cors from 'cors';
 import dotenv from 'dotenv';
@@ -164,6 +165,7 @@ const connectMongo = () => {
     .then(() => {
       isConnecting = false;
       console.log('✅ Connected to MongoDB Atlas (Mumbai Region - TTT-Database)');
+      Task.init().catch(err => console.warn('⚠️ Task index initialization warning:', err.message));
       seedDatabaseIfEmpty();
     })
     .catch((err) => {
@@ -577,42 +579,7 @@ async function seedDatabaseIfEmpty() {
     } else {
       console.log(`✅ User collection already configured (${userCount} users). Preserving user modifications and deletions.`);
     }
-
-    // Automatically normalize any legacy "Code Name Unassigned" or Harit Verma tasks/feedbacks to Abhishek (TSE-NB-001)
-    await Feedback.updateMany(
-      { $or: [{ techSupport: 'Code Name Unassigned' }, { techSupport: 'Unassigned', employeeName: { $regex: /harit/i } }, { employeeName: { $regex: /harit/i }, techSupport: { $ne: 'Abhishek' } }] },
-      { $set: { techSupport: 'Abhishek', techSupportId: 'TSE-NB-001', employeeName: 'Harit verma', techSupportEmail: 'nbtech1@netbounceplacement.com' } }
-    );
-    await Task.updateMany(
-      { $or: [{ codeName: 'Code Name Unassigned' }, { techPerson: { $regex: /harit/i }, codeName: { $in: ['', null, 'Unassigned', 'Code Name Unassigned'] } }] },
-      { $set: { codeName: 'Abhishek' } }
-    );
-
-    // Ensure Samanvi Arcot and Mayuri Kate strictly belong to Team Shivam
-    await Feedback.updateMany(
-      { candidateName: { $regex: /(samanvi arcot|mayuri kate)/i } },
-      { $set: { teamId: 'team-shivam', teamName: 'Team Shivam', teamLeadId: 'u-1791911115518' } }
-    );
-    await Task.updateMany(
-      { candidateName: { $regex: /(samanvi arcot|mayuri kate)/i } },
-      { $set: { teamId: 'team-shivam', teamName: 'Team Shivam', teamLeadId: 'u-1791911115518' } }
-    );
-
-    // Ensure Marketing TLs (Shivam Barot & Mukesh Chaudhary) always carry their authoritative teamId/teamName
-    await User.updateMany(
-      { role: 'marketing_tl', $or: [{ name: { $regex: /shivam/i } }, { email: { $regex: /shivam/i } }, { id: { $in: ['u-1791911115518', 'u-1796073475398'] } }] },
-      { $set: { teamId: 'team-shivam', teamName: 'Team Shivam' } }
-    );
-    await User.updateMany(
-      { role: 'marketing_tl', $or: [{ name: { $regex: /mukesh/i } }, { email: { $regex: /mukesh/i } }, { id: 'u-1791911058812' }] },
-      { $set: { teamId: 'team-mukesh', teamName: 'Team Mukesh' } }
-    );
-
-    // Ensure External records never carry internal Marketing TL teamLeadId/teamId
-    await Feedback.updateMany(
-      { isExternal: true },
-      { $set: { teamId: 'external', teamName: 'External', teamLeadId: 'u-manpatel-01' } }
-    );
+    // Never rewrite existing task, feedback, team, or assignment records during reconnects.
   } catch (err) {
     console.error('⚠️ Seeding error:', err.message);
   }
@@ -1202,9 +1169,16 @@ app.post('/api/tasks', async (req, res) => {
       return `TSK-${maxNum + 1}`;
     };
 
-    // Ensure unique ID
-    if (!taskData.id || taskData.id === 'undefined' || await Task.findOne({ id: taskData.id })) {
+    // Honor a collision-proof client ID; never silently rename an existing task.
+    const hasClientTaskId = Boolean(taskData.id && taskData.id !== 'undefined');
+    if (!hasClientTaskId) {
       taskData.id = await getNextTaskId();
+    } else {
+      taskData.id = String(taskData.id);
+      const existingTask = await Task.findOne({ id: taskData.id }).lean();
+      if (existingTask) {
+        return res.status(409).json({ error: `Task ID ${taskData.id} already exists.`, code: 'TASK_ID_CONFLICT' });
+      }
     }
 
     let task;
@@ -1213,7 +1187,10 @@ app.post('/api/tasks', async (req, res) => {
       await task.save();
     } catch (saveErr) {
       if (saveErr.code === 11000) {
-        // Fallback retry with freshly recalculated ID
+        if (hasClientTaskId) {
+          return res.status(409).json({ error: `Task ID ${taskData.id} already exists.`, code: 'TASK_ID_CONFLICT' });
+        }
+        // Only server-generated IDs may be retried after a concurrent insert.
         taskData.id = await getNextTaskId();
         task = new Task(taskData);
         await task.save();
@@ -1256,8 +1233,8 @@ app.post('/api/tasks', async (req, res) => {
         const resolvedEmail = assignedTse?.email || assignedUser?.email || '';
 
         const isShivam = task.teamId === 'team-shivam' || (task.teamName && task.teamName.includes('Shivam'));
-        const fallbackLeadId = isShivam ? 'u-1791911115518' : 'u-1791911058812';
-        const fallbackTeamName = isShivam ? 'Team Shivam' : (task.isExternal ? 'External' : 'Team Mukesh');
+        const fallbackLeadId = isShivam ? 'u-1791911115518' : '';
+        const fallbackTeamName = isShivam ? 'Team Shivam' : (task.isExternal ? 'External' : '');
 
         const linkedFeedback = new Feedback({
           id: feedbackId,
@@ -1271,7 +1248,7 @@ app.post('/api/tasks', async (req, res) => {
           candidateEmail: task.candidateEmail || '',
           recruiterName: task.assignedSrName || task.recruiterName || (task.isExternal ? 'Manpatel' : 'Marketing Team'),
           pocId: task.assignedSrId || task.pocId || (task.isExternal ? 'u-manpatel-01' : ''),
-          teamId: task.teamId || (task.isExternal ? 'external' : (isShivam ? 'team-shivam' : 'team-mukesh')),
+          teamId: task.teamId || (task.isExternal ? 'external' : (isShivam ? 'team-shivam' : '')),
           teamLeadId: task.teamLeadId || (task.isExternal ? 'u-manpatel-01' : fallbackLeadId),
           teamName: task.teamName || fallbackTeamName,
           jobRole: task.position || '',
@@ -1450,11 +1427,14 @@ app.put('/api/tasks/:id/outcome', async (req, res) => {
 
 app.delete('/api/tasks/:id', async (req, res) => {
   try {
-    const deleted = await Task.findOneAndDelete({ id: req.params.id });
+    const targetId = req.params.id;
+    const deleted = await Task.findOneAndDelete(
+      getTaskIdentityQuery(targetId, mongoose.Types.ObjectId.isValid(targetId))
+    );
     if (!deleted) return res.status(404).json({ error: 'Task not found' });
     invalidateTasksCache();
-    broadcastRealtime('TASK_DELETED', { id: req.params.id, _id: deleted._id });
-    res.json({ success: true, id: req.params.id, message: 'Task deleted successfully. Feedback and audit records preserved.' });
+    broadcastRealtime('TASK_DELETED', { id: deleted.id, _id: deleted._id });
+    res.json({ success: true, id: deleted.id, _id: deleted._id, message: 'Task deleted successfully. Feedback and audit records preserved.' });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
