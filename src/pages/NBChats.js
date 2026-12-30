@@ -6,7 +6,15 @@ import {
   Plus, Trash2, UserPlus, UserMinus, Camera,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { getChatPeerLabel, getGroupMemberLabel, canMonitorAllChats, canManageGroups, roleIsMarketing } from '../data/mockData';
+import {
+  getChatPeerLabel,
+  getGroupMemberLabel,
+  canMonitorAllChats,
+  canManageGroups,
+  isChatTechEngineerOnlyViewer,
+  isTechSupportChatPeer,
+  CHAT_TECH_ENGINEER_LABEL,
+} from '../data/mockData';
 import { DEFAULT_AVATAR } from '../data/avatars';
 import MentionTextInput from '../components/MentionTextInput';
 import { formatUnreadCount } from '../lib/chatNotifications';
@@ -55,11 +63,11 @@ const fileIconFor = (name = '') => {
   return FileText;
 };
 
-const Avatar = ({ user, size = 'h-10 w-10', online }) => (
+const Avatar = ({ user, size = 'h-10 w-10', online, label }) => (
   <div className="relative shrink-0">
     <img
       src={user?.avatar || DEFAULT_AVATAR}
-      alt={user?.name || 'user'}
+      alt={label || 'user'}
       className={`${size} rounded-full object-cover border border-slate-200 bg-slate-100`}
     />
     {online && (
@@ -349,7 +357,10 @@ export default function NBChats() {
       if (teamFilter !== 'all' && u.teamId !== teamFilter) return false;
       if (q) {
         const label = peerLabel(u).toLowerCase();
-        const hay = `${label} ${(u.name || '').toLowerCase()} ${(u.codeName || '').toLowerCase()} ${(u.email || '').toLowerCase()}`;
+        const isMaskedTs = isChatTechEngineerOnlyViewer(currentUser) && isTechSupportChatPeer(u);
+        const hay = isMaskedTs
+          ? label
+          : `${label} ${(u.name || '').toLowerCase()} ${(u.codeName || '').toLowerCase()} ${(u.email || '').toLowerCase()}`;
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -676,7 +687,7 @@ export default function NBChats() {
                 selectedPeerId === String(user.id) ? 'bg-blue-50' : 'bg-white'
               }`}
             >
-              <Avatar user={user} online={isOnline(user.id)} />
+              <Avatar user={user} label={peerLabel(user)} online={isOnline(user.id)} />
               <div className="min-w-0 flex-1">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-bold text-slate-900 truncate">{peerLabel(user)}</span>
@@ -799,7 +810,9 @@ export default function NBChats() {
                       msg={m}
                       mine={mine}
                       showSender
-                      senderLabel={sender ? groupLabel(sender) : String(m.senderId)}
+                      senderLabel={sender
+                        ? groupLabel(sender)
+                        : (isChatTechEngineerOnlyViewer(currentUser) ? CHAT_TECH_ENGINEER_LABEL : String(m.senderId))}
                     />
                   );
                 })}
@@ -812,8 +825,10 @@ export default function NBChats() {
                     value={groupDraft}
                     onChange={setGroupDraft}
                     onSend={sendGroupMessage}
+                    onBlur={() => {}}
                     users={users}
                     currentUserId={currentUserId}
+                    viewer={currentUser}
                     allowAll
                     placeholder="Message group..."
                   />
@@ -833,7 +848,7 @@ export default function NBChats() {
               <div className="px-4 py-3 bg-white border-b border-slate-200 flex items-center gap-3">
                 {tab === 'my' && selectedPeer ? (
                   <>
-                    <Avatar user={selectedPeer} online={isOnline(selectedPeer.id)} />
+                    <Avatar user={selectedPeer} label={peerLabel(selectedPeer)} online={isOnline(selectedPeer.id)} />
                     <div className="min-w-0">
                       <div className="text-sm font-bold text-slate-900 truncate">{peerLabel(selectedPeer)}</div>
                       <div className="text-[11px] text-slate-500">
@@ -871,7 +886,9 @@ export default function NBChats() {
                       msg={m}
                       mine={mine}
                       showSender={tab === 'monitor'}
-                      senderLabel={sender ? peerLabel(sender) : String(m.senderId)}
+                      senderLabel={sender
+                        ? peerLabel(sender)
+                        : (isChatTechEngineerOnlyViewer(currentUser) ? CHAT_TECH_ENGINEER_LABEL : String(m.senderId))}
                     />
                   );
                 })}
@@ -923,6 +940,7 @@ export default function NBChats() {
                       onBlur={() => sendTyping(false)}
                       users={users}
                       currentUserId={currentUserId}
+                      viewer={currentUser}
                       placeholder="Type a message..."
                     />
                     <button
@@ -958,10 +976,12 @@ export default function NBChats() {
           {tab === 'my' && selectedPeer ? (
             <>
               <div className="p-4 border-b border-slate-200 flex flex-col items-center text-center">
-                <Avatar user={selectedPeer} size="h-16 w-16" online={isOnline(selectedPeer.id)} />
+                <Avatar user={selectedPeer} label={peerLabel(selectedPeer)} size="h-16 w-16" online={isOnline(selectedPeer.id)} />
                 <div className="mt-2 text-sm font-bold text-slate-900">{peerLabel(selectedPeer)}</div>
                 <div className="text-[11px] text-slate-500 mt-0.5">
-                  {selectedPeer.role?.toUpperCase()} · {isOnline(selectedPeer.id) ? 'Online' : 'Offline'}
+                  {isChatTechEngineerOnlyViewer(currentUser) && isTechSupportChatPeer(selectedPeer)
+                    ? CHAT_TECH_ENGINEER_LABEL
+                    : selectedPeer.role?.toUpperCase()} · {isOnline(selectedPeer.id) ? 'Online' : 'Offline'}
                 </div>
               </div>
               <div className="flex-1 overflow-y-auto p-3">
@@ -1030,9 +1050,9 @@ export default function NBChats() {
                     const m = userById[String(mid)];
                     return (
                       <div key={mid} className="flex items-center gap-2 p-2 rounded-lg border border-slate-200">
-                        <Avatar user={m || { name: mid }} size="h-8 w-8" />
+                        <Avatar user={m || { name: mid }} label={m ? groupLabel(m) : 'Member'} size="h-8 w-8" />
                         <span className="min-w-0 flex-1 text-[11px] font-medium text-slate-700 truncate">
-                          {m ? groupLabel(m) : mid}
+                          {m ? groupLabel(m) : (isChatTechEngineerOnlyViewer(currentUser) ? CHAT_TECH_ENGINEER_LABEL : mid)}
                         </span>
                         {canManage && (
                           <button

@@ -46,9 +46,10 @@ export const getMentionContext = (value, caret = String(value || '').length) => 
   };
 };
 
-export const getMentionSuggestions = (users, currentUserId, query = '') => {
+export const getMentionSuggestions = (users, currentUserId, query = '', options = {}) => {
   const normalizedQuery = normalizeMentionValue(query).replace(/^@/, '');
   const currentUserKey = normalizeMentionValue(currentUserId);
+  const { isMasked, maskedLabel = 'Tech Engineer' } = options;
   return (users || [])
     .filter(user => {
       if (!user) return false;
@@ -56,40 +57,53 @@ export const getMentionSuggestions = (users, currentUserId, query = '') => {
       return !userKeys.includes(currentUserKey);
     })
     .map(user => {
-      const name = String(user.name || user.codeName || '');
-      const aliases = [
-        name,
-        user.codeName,
-        getUserInitials(user),
-        user.email,
-        user.id,
-        user._id,
-        user.empId,
-        user.tttNbId,
-      ].map(normalizeMentionValue).filter(Boolean);
+      const masked = typeof isMasked === 'function' && isMasked(user);
+      const name = masked ? maskedLabel : String(user.name || user.codeName || '');
+      const aliases = (masked
+        ? [maskedLabel, 'tech support']
+        : [
+            name,
+            user.codeName,
+            getUserInitials(user),
+            user.email,
+            user.id,
+            user._id,
+            user.empId,
+            user.tttNbId,
+          ]
+      ).map(normalizeMentionValue).filter(Boolean);
       const nameValue = normalizeMentionValue(name);
       let score = -1;
       if (!normalizedQuery) score = 0;
       else if (nameValue.startsWith(normalizedQuery)) score = 0;
       else if (aliases.some(alias => alias.startsWith(normalizedQuery))) score = 1;
       else if (aliases.some(alias => alias.includes(normalizedQuery))) score = 2;
-      return { user, score };
+      return { user, score, masked };
     })
     .filter(item => item.score >= 0)
-    .sort((a, b) => a.score - b.score || String(a.user.name || '').localeCompare(String(b.user.name || '')))
+    .sort((a, b) => {
+      if (a.score !== b.score) return a.score - b.score;
+      const aLabel = a.masked ? maskedLabel : String(a.user.name || '');
+      const bLabel = b.masked ? maskedLabel : String(b.user.name || '');
+      return aLabel.localeCompare(bLabel);
+    })
     .slice(0, 8)
     .map(item => item.user);
 };
 
-export const getMentionInsertText = (user) => {
+export const getMentionInsertText = (user, options = {}) => {
   if (user?.isAllMembers) return '@all ';
+  const { isMasked, maskedLabel = 'Tech Engineer' } = options;
+  if (typeof isMasked === 'function' && isMasked(user)) {
+    return `@${maskedLabel} `;
+  }
   const name = String(user?.name || user?.codeName || '').trim();
   return name ? `@${name} ` : '';
 };
 
-export const insertMention = (value, context, user) => {
+export const insertMention = (value, context, user, options = {}) => {
   const text = String(value || '');
-  const mention = getMentionInsertText(user);
+  const mention = getMentionInsertText(user, options);
   if (!context || !mention) return text;
   return `${text.slice(0, context.start)}${mention}${text.slice(context.end)}`;
 };

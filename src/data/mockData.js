@@ -889,9 +889,27 @@ export const getTseCodeOnlyLabel = (nameOrId) => {
 // NBChats identity privacy
 // - Management / Upper Management (except Rudra & Shilp) & TSM: full view (real name)
 // - TSE: sees SR names; other TSE/TSM shown by code name only
-// - SR / Marketing TL / Rudra / Shilp: TSE & TSM shown by official code only
+// - SR / Marketing TL / Rudra & Shilp (Upper Management): TSE & TSM shown strictly as "Tech Engineer"
 // -------------------------------------------------------------
 export const CHAT_CODE_ONLY_EMAILS = ['rudra.p@netbounceplacement.com', 'shilp.p@netbounceplacement.com'];
+export const CHAT_TECH_ENGINEER_LABEL = 'Tech Engineer';
+
+export const isChatTechEngineerOnlyViewer = (viewer) => {
+  if (!viewer) return false;
+  const viewerEmail = String(viewer.email || '').toLowerCase().trim();
+  const viewerRole = String(viewer.role || '').toLowerCase().trim();
+  if (['marketing_sr', 'recruiter', 'marketing_tl'].includes(viewerRole)) return true;
+  return viewerRole === 'upper_management' && CHAT_CODE_ONLY_EMAILS.includes(viewerEmail);
+};
+
+export const isTechSupportChatPeer = (peer) => {
+  if (!peer) return false;
+  const role = String(peer.role || '').toLowerCase().trim();
+  if (role === 'tse' || role === 'tsm') return true;
+  const idOrCode = String(peer.empId || peer.tttNbId || '').trim().toUpperCase();
+  if (idOrCode.startsWith('TSE-NB')) return true;
+  return Boolean(peer.name && (TSE_IDS[peer.name] || TSM_IDS[peer.name]));
+};
 
 export const canMonitorAllChats = (user) =>
   !!user && ['management', 'upper_management', 'marketing_tl'].includes(user.role);
@@ -899,12 +917,12 @@ export const canMonitorAllChats = (user) =>
 export const getChatPeerLabel = (viewer, peer) => {
   if (!peer) return '';
   if (!viewer) return peer.name || peer.codeName || '';
-  const viewerEmail = String(viewer.email || '').toLowerCase();
+  const viewerEmail = String(viewer.email || '').toLowerCase().trim();
   const viewerRole = viewer.role;
-  const isTsPeer = peer.role === 'tse' || peer.role === 'tsm';
+  const isTsPeer = isTechSupportChatPeer(peer);
 
   const fullView = ['management', 'upper_management', 'tsm'].includes(viewerRole) &&
-    !CHAT_CODE_ONLY_EMAILS.includes(viewerEmail);
+    !(viewerRole === 'upper_management' && CHAT_CODE_ONLY_EMAILS.includes(viewerEmail));
   if (fullView) return peer.name || peer.codeName || '';
 
   if (viewerRole === 'tse') {
@@ -912,7 +930,11 @@ export const getChatPeerLabel = (viewer, peer) => {
     return peer.name || peer.codeName || '';
   }
 
-  // SR, recruiter, marketing_tl, Rudra, Shilp
+  // SR, recruiter, marketing_tl, and Upper Management Rudra & Shilp
+  if (isChatTechEngineerOnlyViewer(viewer) && isTsPeer) {
+    return CHAT_TECH_ENGINEER_LABEL;
+  }
+
   if (isTsPeer) return getTseCodeOnlyLabel(peer.name || peer.codeName || peer.empId || peer.tttNbId);
   return peer.name || peer.codeName || '';
 };
@@ -940,7 +962,7 @@ export const getTsmId = (name, record) => {
 // NBChats Groups identity privacy
 // - Management / Upper Management / TSM (except Rudra & Shilp): code name + official code number + real name
 // - TSE: other TS members by code name; others by real name
-// - SR / Marketing TL / Recruiter / Rudra / Shilp: TSE & TSM by official code number ONLY (never real/code names)
+// - SR / Marketing TL / Recruiter / Rudra & Shilp: TSE & TSM strictly as "Tech Engineer"
 export const canManageGroups = (user) =>
   !!user && ['management', 'upper_management'].includes(user.role);
 
@@ -952,12 +974,12 @@ const getOfficialTsCode = (peer) => {
 export const getGroupMemberLabel = (viewer, peer) => {
   if (!peer) return '';
   if (!viewer) return peer.name || peer.codeName || '';
-  const viewerEmail = String(viewer.email || '').toLowerCase();
+  const viewerEmail = String(viewer.email || '').toLowerCase().trim();
   const viewerRole = viewer.role;
-  const isTsPeer = peer.role === 'tse' || peer.role === 'tsm';
+  const isTsPeer = isTechSupportChatPeer(peer);
 
   const fullView = ['management', 'upper_management', 'tsm'].includes(viewerRole) &&
-    !CHAT_CODE_ONLY_EMAILS.includes(viewerEmail);
+    !(viewerRole === 'upper_management' && CHAT_CODE_ONLY_EMAILS.includes(viewerEmail));
   if (fullView) {
     if (isTsPeer) {
       const parts = [peer.name, peer.codeName, getOfficialTsCode(peer)].filter(Boolean);
@@ -971,7 +993,11 @@ export const getGroupMemberLabel = (viewer, peer) => {
     return peer.name || peer.codeName || '';
   }
 
-  // SR, marketing_tl, recruiter, Rudra, Shilp — TS members: official code number only
+  // SR, marketing_tl, recruiter, Rudra & Shilp
+  if (isChatTechEngineerOnlyViewer(viewer) && isTsPeer) {
+    return CHAT_TECH_ENGINEER_LABEL;
+  }
+
   if (isTsPeer) return getOfficialTsCode(peer);
   return peer.name || peer.codeName || '';
 };

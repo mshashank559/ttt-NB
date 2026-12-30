@@ -2,6 +2,11 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Users } from 'lucide-react';
 import { DEFAULT_AVATAR } from '../data/avatars';
 import {
+  CHAT_TECH_ENGINEER_LABEL,
+  isChatTechEngineerOnlyViewer,
+  isTechSupportChatPeer,
+} from '../data/mockData';
+import {
   getMentionContext,
   getMentionInsertText,
   getMentionSuggestions,
@@ -21,6 +26,7 @@ export default function MentionTextInput({
   onBlur,
   users = [],
   currentUserId,
+  viewer = null,
   allowAll = false,
   placeholder,
   className = '',
@@ -28,14 +34,19 @@ export default function MentionTextInput({
   const inputRef = useRef(null);
   const [context, setContext] = useState(null);
   const [activeIndex, setActiveIndex] = useState(0);
+  const maskTsUsers = isChatTechEngineerOnlyViewer(viewer);
+  const mentionOptions = useMemo(() => ({
+    isMasked: (u) => maskTsUsers && isTechSupportChatPeer(u),
+    maskedLabel: CHAT_TECH_ENGINEER_LABEL,
+  }), [maskTsUsers]);
   const suggestions = useMemo(() => {
     if (!context) return [];
-    const people = getMentionSuggestions(users, currentUserId, context.query);
+    const people = getMentionSuggestions(users, currentUserId, context.query, mentionOptions);
     if (!allowAll) return people;
     const query = context.query.trim().toLowerCase();
     const showAll = !query || 'all'.startsWith(query) || 'all members'.includes(query);
     return showAll ? [ALL_MEMBERS_OPTION, ...people] : people;
-  }, [context, users, currentUserId, allowAll]);
+  }, [context, users, currentUserId, allowAll, mentionOptions]);
 
   useEffect(() => {
     setActiveIndex(0);
@@ -51,8 +62,8 @@ export default function MentionTextInput({
 
   const chooseUser = (user) => {
     if (!context || !user) return;
-    const mentionText = getMentionInsertText(user);
-    const nextValue = insertMention(value, context, user);
+    const mentionText = getMentionInsertText(user, mentionOptions);
+    const nextValue = insertMention(value, context, user, mentionOptions);
     const caret = context.start + mentionText.length;
     onChange(nextValue);
     setContext(null);
@@ -138,13 +149,17 @@ export default function MentionTextInput({
               )}
               <span className="min-w-0 flex-1">
                 <span className="block text-xs font-bold text-slate-800 truncate">
-                  {user.name || user.codeName || 'User'}
+                  {user.isAllMembers
+                    ? user.name
+                    : (mentionOptions.isMasked(user) ? CHAT_TECH_ENGINEER_LABEL : (user.name || user.codeName || 'User'))}
                 </span>
                 <span className="block text-[10px] text-slate-400 truncate">
-                  {user.isAllMembers ? 'Notify everyone in this group' : (user.email || user.codeName || user.role || '')}
+                  {user.isAllMembers
+                    ? 'Notify everyone in this group'
+                    : (mentionOptions.isMasked(user) ? 'Tech Support' : (user.email || user.codeName || user.role || ''))}
                 </span>
               </span>
-              {user.codeName && !user.isAllMembers && (
+              {user.codeName && !user.isAllMembers && !mentionOptions.isMasked(user) && (
                 <span className="text-[10px] text-slate-400 shrink-0">{user.codeName}</span>
               )}
             </button>
